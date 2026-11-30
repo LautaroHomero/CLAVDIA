@@ -207,6 +207,7 @@ export async function consumeStockFefo(
     note: string;
     appointmentId?: string;
     consultationId?: string;
+    saleId?: string;
   },
   actor: Actor4Stock,
 ): Promise<{ taken: number; shortfall: number }> {
@@ -225,12 +226,32 @@ export async function consumeStockFefo(
       const take = Math.min(left, Number(l.quantity));
       await tx`UPDATE stock_lots SET quantity = quantity - ${take} WHERE id = ${l.id as string}`;
       await tx`
-        INSERT INTO stock_movements (id, organization_id, item_id, lot_id, delta, reason, note, actor_id, actor_name, source, appointment_id, consultation_id, created_at)
+        INSERT INTO stock_movements (id, organization_id, item_id, lot_id, delta, reason, note, actor_id, actor_name, source, appointment_id, consultation_id, sale_id, created_at)
         VALUES (${uid("stm")}, ${orgId}, ${v.itemId}, ${l.id as string}, ${-take}, ${v.reason}, ${v.note}, ${actor.id}, ${actor.name}, ${actor.source},
-                ${v.appointmentId ?? null}, ${v.consultationId ?? null}, ${now})`;
+                ${v.appointmentId ?? null}, ${v.consultationId ?? null}, ${v.saleId ?? null}, ${now})`;
       left -= take;
     }
     return { taken: v.quantity - left, shortfall: left };
+  });
+}
+
+/** Revierte el stock que descontó una venta (al anularla): devuelve cada movimiento a su lote. */
+export async function restoreStockForSale(orgId: string, saleId: string, actor: Actor4Stock): Promise<number> {
+  const now = realNowIso();
+  return getSql().begin(async (tx) => {
+    const moves = (await tx`
+      SELECT item_id, lot_id, delta FROM stock_movements
+      WHERE organization_id = ${orgId} AND sale_id = ${saleId} AND delta < 0 AND lot_id IS NOT NULL`) as unknown as Row[];
+    let units = 0;
+    for (const m of moves) {
+      const back = -Number(m.delta);
+      await tx`UPDATE stock_lots SET quantity = quantity + ${back} WHERE id = ${m.lot_id as string}`;
+      await tx`
+        INSERT INTO stock_movements (id, organization_id, item_id, lot_id, delta, reason, note, actor_id, actor_name, source, sale_id, created_at)
+        VALUES (${uid("stm")}, ${orgId}, ${m.item_id as string}, ${m.lot_id as string}, ${back}, 'ajuste', 'Anulación de venta', ${actor.id}, ${actor.name}, ${actor.source}, ${saleId}, ${now})`;
+      units += back;
+    }
+    return units;
   });
 }
 

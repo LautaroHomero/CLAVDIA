@@ -38,7 +38,16 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, error: "Falta 'token'." }, { status: 400 });
   }
 
+  // Solo el equipo del consultorio resuelve pedidos: un paciente ve el
+  // toolCallId en su propio stream y no debe poder aprobarse a sí mismo.
+  if (actor.role === "paciente") {
+    return Response.json({ ok: false, error: "Solo el equipo del consultorio responde estos pedidos." }, { status: 403 });
+  }
+
   const pending = await getPendingRequest(body.token);
+  if (pending && pending.organizationId !== actor.activeOrg?.id) {
+    return Response.json({ ok: false, error: "Ese pedido es de otro consultorio." }, { status: 403 });
+  }
   if (!pending) {
     return Response.json(
       { ok: false, error: "Esa solicitud ya no está pendiente (resuelta o expirada)." },

@@ -1,3 +1,4 @@
+import { audit } from "@/lib/audit";
 import { actorFromRequest } from "@/lib/auth/actor";
 import {
   getPatient,
@@ -49,6 +50,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (!(await getPatient(id))) return Response.json({ error: "Paciente no encontrado." }, { status: 404 });
   const access = await checkAccess(actor, id);
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
+  await audit({ action: "patient.read", actor, resourceType: "patient", resourceId: id, patientId: id, req });
   return Response.json({ ok: true, patient: await ficha(id) });
 }
 
@@ -98,5 +100,6 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   }
 
   await updatePatient(id, patch);
+  await audit({ action: "patient.update", actor, resourceType: "patient", resourceId: id, patientId: id, detail: Object.keys(patch).join(","), req });
   return Response.json({ ok: true, patient: await ficha(id) });
 }

@@ -1,7 +1,15 @@
+import { audit } from "@/lib/audit";
 import { getUserByDni, getUserByEmail, membershipsForUser } from "@/lib/db/repo";
 import { verifyPin } from "@/lib/auth/pin";
 import { hydrateActor } from "@/lib/auth/actor";
 import { sessionSetCookie, signSession, type SessionClaims } from "@/lib/auth/session";
+import { clearFailures, clientIp, lockedForSeconds, lockMessage, recordFailure } from "@/lib/auth/throttle";
+
+// Hash de relleno: si la cuenta no existe igual gastamos el mismo tiempo de scrypt,
+// así la respuesta no delata qué DNI/emails están registrados.
+const DUMMY = { hash: "0".repeat(64), salt: "0".repeat(32) };
+const MAX_PER_ACCOUNT = 5;
+const MAX_PER_IP = 20;
 
 /**
  * Unified login: (email or DNI) + PIN. Email works for every role; DNI resolves
@@ -23,10 +31,31 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, error: "Ingresá tu email o DNI y tu PIN." }, { status: 400 });
   }
 
+  const idKey = `login:id:${raw.toLowerCase().replace(/[.\s]/g, "")}`;
+  const ipKey = `login:ip:${clientIp(req)}`;
+
+  // Bloqueado: ni siquiera miramos el PIN (un PIN correcto tampoco entra).
+  const locked = await lockedForSeconds([idKey, ipKey]);
+  if (locked > 0) {
+    await audit({ action: "auth.login_locked", detail: idKey, req });
+    return Response.json(
+      { ok: false, error: lockMessage(locked) },
+      { status: 429, headers: { "Retry-After": String(locked) } },
+    );
+  }
+
   const user = raw.includes("@") ? await getUserByEmail(raw) : await getUserByDni(raw);
-  if (!user || !verifyPin(pin, user.pinHash, user.pinSalt)) {
+  const pinOk = verifyPin(pin, user?.pinHash || DUMMY.hash, user?.pinSalt || DUMMY.salt);
+  if (!user || !user.pinHash || !pinOk) {
+    await audit({ action: "auth.login_failed", userId: user?.id, detail: idKey, req });
+    await Promise.all([
+      recordFailure({ key: idKey, max: MAX_PER_ACCOUNT }),
+      recordFailure({ key: ipKey, max: MAX_PER_IP }),
+    ]);
     return Response.json({ ok: false, error: "Datos o PIN incorrectos." }, { status: 401 });
   }
+  await clearFailures(idKey);
+  await audit({ action: "auth.login_ok", userId: user.id, req });
 
   const claims: SessionClaims = { userId: user.id, role: user.role, patientId: user.patientId };
 

@@ -55,3 +55,15 @@ export function shiftIso(isoStr: string, minutes: number): string {
 export function realNowIso(): string {
   return iso(new Date());
 }
+
+/** Pasada esta hora de su inicio sin que nadie lo cierre, un turno "programado" se da por ausente. */
+export const STALE_APPOINTMENT_MINUTES = 60;
+
+/**
+ * ¿El horario de un turno que sigue "programado" ya pasó hace más de `graceMin`
+ * (hora REAL)? Pasa cuando nadie lo marcó como atendido ni ausente. Un turno así
+ * no se avisa (ni push ni mensajes de demora) ni se muestra como vigente al paciente.
+ */
+export function isStaleStart(startIso: string, graceMin = STALE_APPOINTMENT_MINUTES): boolean {
+  return startIso < shiftIso(realNowIso(), -graceMin);
+}

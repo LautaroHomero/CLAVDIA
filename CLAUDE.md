@@ -30,6 +30,13 @@ haga falta.
   [`request-human.ts`](src/workflows/secretary/request-human.ts). La fila
   `pending_requests` en Postgres es la fuente de verdad compartida entre el
   workflow, el panel de la UI y el webhook de Slack — no un `Map` en memoria.
+- **Respuestas directas sin IA**: antes de arrancar el agente, `/api/chat`
+  contesta desde la base las consultas típicas de solo lectura (agenda,
+  próximo paciente, pendientes, caja, demora, datos del consultorio) —
+  [`src/lib/quick-answers/index.ts`](src/lib/quick-answers/index.ts). Si el
+  mensaje tiene cualquier palabra fuera del vocabulario de una intención, va al
+  agente. Nunca pongas ahí nada que modifique datos. `QUICK_ANSWERS=off` lo
+  apaga.
 - **Una sola implementación de agendar/cancelar/reprogramar**:
   [`src/lib/domain/scheduling.ts`](src/lib/domain/scheduling.ts). Tanto las
   tools del agente (`src/workflows/secretary/tools.ts`) como los endpoints REST

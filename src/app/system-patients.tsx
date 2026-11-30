@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BTN, BTN_DARK, FIELD, fmtDateTime, localToday, NewPatientForm } from "./system-shared";
+import { initials } from "./ui";
 
 interface MedRow {
   id: string;
@@ -37,48 +38,57 @@ export function PatientsPanel({ onDone }: { onDone: (msg: string) => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [freshDni, setFreshDni] = useState<string | null>(null);
 
+  const split = Boolean(openId) || view === "new";
   return (
-    <div className="space-y-3">
-      {!openId && (
-        <>
-          <div className="flex items-center justify-between">
-            <h3 className="text-[14px] font-semibold tracking-tight text-ink">Pacientes</h3>
-            <button className={BTN_DARK} onClick={() => setView(view === "new" ? "browse" : "new")}>
-              {view === "new" ? "Cerrar" : "+ Nuevo paciente"}
-            </button>
+    <div className={split ? "grid gap-10 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]" : "space-y-3"}>
+      <div className={`min-w-0 space-y-3 ${split ? "hidden lg:block" : ""}`}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-[14px] font-medium tracking-tight text-ink">Pacientes</h3>
+          <button className={BTN_DARK} onClick={() => setView(view === "new" ? "browse" : "new")}>
+            {view === "new" ? "Cerrar" : "+ Nuevo paciente"}
+          </button>
+        </div>
+        <BrowsePatients onOpen={(id) => { setView("browse"); setOpenId(id); }} selectedId={openId} />
+      </div>
+
+      {view === "new" && !openId && (
+        <div className="min-w-0 space-y-5">
+          <div>
+            <h2 className="font-display text-[22px] font-medium leading-tight tracking-[-.01em]">Nuevo paciente</h2>
+            <p className="mt-1.5 text-[14px] text-neutral-400">
+              Primero buscamos el DNI: si la persona ya tiene ficha en otro consultorio, la compartimos.
+            </p>
           </div>
-          {view === "new" ? (
-            <NewPatientForm
-              onCancel={() => setView("browse")}
-              onDone={(r) => {
-                onDone(r.message);
-                setView("browse");
-                setOpenId(r.patientId);
-                setFreshDni(r.alreadyExisted ? null : r.dni);
-              }}
-            />
-          ) : (
-            <BrowsePatients onOpen={setOpenId} />
-          )}
-        </>
+          <NewPatientForm
+            onCancel={() => setView("browse")}
+            onDone={(r) => {
+              onDone(r.message);
+              setView("browse");
+              setOpenId(r.patientId);
+              setFreshDni(r.alreadyExisted ? null : r.dni);
+            }}
+          />
+        </div>
       )}
 
       {openId && (
-        <FichaEditor
-          patientId={openId}
-          freshlyCreatedDni={freshDni}
-          onBack={() => {
-            setOpenId(null);
-            setFreshDni(null);
-          }}
-          onDone={onDone}
-        />
+        <div className="min-w-0">
+          <FichaEditor
+            patientId={openId}
+            freshlyCreatedDni={freshDni}
+            onBack={() => {
+              setOpenId(null);
+              setFreshDni(null);
+            }}
+            onDone={onDone}
+          />
+        </div>
       )}
     </div>
   );
 }
 
-function BrowsePatients({ onOpen }: { onOpen: (id: string) => void }) {
+function BrowsePatients({ onOpen, selectedId }: { onOpen: (id: string) => void; selectedId?: string | null }) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -114,6 +124,7 @@ function BrowsePatients({ onOpen }: { onOpen: (id: string) => void }) {
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
+        aria-label="Filtrar pacientes"
         placeholder="Filtrar por nombre, DNI, email o celular"
         className={FIELD}
       />
@@ -134,19 +145,26 @@ function BrowsePatients({ onOpen }: { onOpen: (id: string) => void }) {
                 : "Todavía no hay pacientes. Cargá el primero con “+ Nuevo paciente”."}
             </p>
           )}
-          <div className="max-h-[60vh] space-y-1.5 overflow-y-auto">
-            {hits.map((h) => (
+          <div className="max-h-[65vh] overflow-y-auto">
+            {hits.map((h, idx) => (
               <button
                 key={h.patientId}
                 onClick={() => onOpen(h.patientId)}
-                className="block w-full rounded-lg border border-hairline px-3 py-2 text-left transition-colors hover:border-ink"
+                className={`cl-row cl-stagger flex w-full items-center gap-3 border-b border-neutral-800 py-3 text-left ${
+                  selectedId === h.patientId ? "bg-surface" : ""
+                }`}
+                style={{ "--i": Math.min(idx, 12) } as React.CSSProperties}
               >
-                <p className="text-[13px] font-medium text-ink">{h.fullName}</p>
-                <p className="text-[12px] text-muted">
-                  DNI {h.dni} · {h.coverage}
-                  {h.phone ? ` · ${h.phone}` : ""}
-                  {h.email ? ` · ${h.email}` : ""}
-                </p>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-neutral-800 text-[12px] text-neutral-400">
+                  {initials(h.fullName)}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-[14.5px] text-ink">{h.fullName}</span>
+                  <span className="block truncate text-[12.5px] text-muted">
+                    DNI {h.dni} · {h.coverage}
+                    {h.phone ? ` · ${h.phone}` : ""}
+                  </span>
+                </span>
               </button>
             ))}
           </div>
@@ -156,7 +174,7 @@ function BrowsePatients({ onOpen }: { onOpen: (id: string) => void }) {
   );
 }
 
-const LABEL = "text-[12px] font-semibold text-ink";
+const LABEL = "text-[12px] text-neutral-500";
 
 function FichaEditor({
   patientId,
@@ -264,12 +282,23 @@ function FichaEditor({
 
       {freshlyCreatedDni && ficha?.dni === freshlyCreatedDni && <AccessInstructionsPrompt dni={freshlyCreatedDni} />}
 
-      {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
+      {error && <p className="text-[12px] text-neutral-200">{error}</p>}
+      {ficha && (
+        <div className="flex items-center gap-3.5 pb-1">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-neutral-800 text-[14px] text-neutral-400">
+            {initials(ficha.fullName)}
+          </span>
+          <div className="min-w-0">
+            <h2 className="truncate font-display text-[22px] font-medium leading-tight tracking-[-.01em]">{ficha.fullName}</h2>
+            <span className="text-[13px] text-neutral-400">DNI {ficha.dni}</span>
+          </div>
+        </div>
+      )}
       {!ficha ? (
         <p className="text-[13px] text-muted">Cargando ficha…</p>
       ) : (
         <div className="space-y-4">
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Nombre y apellido" value={ficha.fullName} onChange={(v) => upd("fullName", v)} />
             <Field label="DNI" value={ficha.dni} onChange={(v) => upd("dni", v)} />
             <Field
@@ -301,32 +330,37 @@ function FichaEditor({
               value={ficha.notes}
               onChange={(e) => upd("notes", e.target.value)}
               rows={3}
-              className={FIELD}
+              className={`${FIELD} light:rounded-[14px]!`}
             />
           </div>
 
-          <button className={BTN_DARK} disabled={busy} onClick={save}>
-            Guardar cambios
-          </button>
+          <div className="flex gap-2">
+            <button className={`${BTN_DARK} h-10 px-4 text-[13px]`} disabled={busy} onClick={save}>
+              Guardar cambios
+            </button>
+            <button className={`${BTN} h-10 px-4 text-[13px]`} onClick={onBack}>
+              Cancelar
+            </button>
+          </div>
 
-          <div className="space-y-2 border-t border-hairline pt-3">
-            <p className={LABEL}>Medicación</p>
+          <div className="space-y-1 pt-2">
+            <p className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Medicación</p>
             {ficha.medications.length === 0 && (
               <p className="text-[12px] text-muted">Sin medicación registrada.</p>
             )}
             {ficha.medications.map((m) => (
-              <div key={m.id} className="flex items-center justify-between rounded-lg border border-hairline px-3 py-1.5">
-                <span className="text-[12px] text-ink">
+              <div key={m.id} className="flex items-center justify-between border-b border-neutral-800 py-2.5">
+                <span className="text-[14px] text-ink">
                   {m.name} <span className="text-muted">{m.dose}</span>
                   {m.chronic && (
-                    <span className="ml-1.5 rounded-full bg-canvas px-2 py-0.5 text-[10px] font-semibold text-muted">
+                    <span className="ml-1.5 rounded-full bg-neutral-900 px-2 py-0.5 text-[10px] font-medium text-muted">
                       crónica
                     </span>
                   )}
-                  <span className="ml-1.5 text-[10px] text-muted/70">últ. {fmtDateTime(`${m.lastPrescribed}T12:00:00`).replace(/,.*/, "")}</span>
+                  <span className="ml-1.5 text-[10px] text-neutral-500">últ. {fmtDateTime(`${m.lastPrescribed}T12:00:00`).replace(/,.*/, "")}</span>
                 </span>
                 <button
-                  className="text-[11px] font-semibold text-[#b23b3b] hover:opacity-80"
+                  className="text-[11px] font-medium text-neutral-300 hover:opacity-80"
                   onClick={() => medApi(`/api/patients/${patientId}/medications/${m.id}`, "DELETE")}
                 >
                   quitar
@@ -377,7 +411,7 @@ function AccessInstructionsPrompt({ dni }: { dni: string }) {
       <button className={BTN} disabled={status === "sending"} onClick={send}>
         {status === "sending" ? "Enviando…" : "Enviar instructivo de acceso ahora"}
       </button>
-      {status === "error" && <span className="text-[12px] text-[#c0392b]">{msg}</span>}
+      {status === "error" && <span className="text-[12px] text-neutral-200">{msg}</span>}
     </div>
   );
 }

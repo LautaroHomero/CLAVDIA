@@ -3,11 +3,11 @@ import {
   getOrganization,
   getPatient,
   getProvider,
-  getProviderSettings,
   getSlot,
   joinPatientOrg,
   patientInOrg,
 } from "@/lib/db/repo";
+import { PATIENT_BOOKING_OFF_MESSAGE, patientCanBook, resolveBookingItem } from "@/lib/domain/booking-policy";
 import { bookAppointment } from "@/lib/domain/scheduling";
 import type { Actor } from "@/lib/domain/types";
 
@@ -16,16 +16,23 @@ interface BookBody {
   reason?: string;
   patientId?: string;
   organizationId?: string;
+  /** Práctica del catálogo; sin ella se deduce del motivo. */
+  itemId?: string;
 }
 
-/** Resolve which of the patient's organizations a booking targets. */
-function resolvePatientOrgId(actor: Actor, requested?: string): string | { error: string } {
+/**
+ * Resolve which organization a patient booking targets: one of theirs, or — for a clinic found
+ * through the search — any clinic with online booking open (the patient is registered on booking).
+ */
+async function resolvePatientOrgId(actor: Actor, requested?: string): Promise<string | { error: string }> {
   const orgs = actor.orgs ?? [];
-  if (orgs.length === 0) return { error: "No estás registrado en ningún consultorio." };
   if (requested) {
     const hit = orgs.find((o) => o.id === requested);
-    return hit ? hit.id : { error: "No estás registrado en ese consultorio." };
+    if (hit) return hit.id;
+    if (await patientCanBook(requested)) return requested;
+    return { error: PATIENT_BOOKING_OFF_MESSAGE };
   }
+  if (orgs.length === 0) return { error: "Elegí un consultorio para reservar." };
   return orgs.length === 1 ? orgs[0].id : { error: "Indicá en qué consultorio querés el turno." };
 }
 
@@ -50,19 +57,18 @@ export async function POST(req: Request) {
     if (!actor.patientId) {
       return Response.json({ ok: false, error: "Ficha no encontrada." }, { status: 400 });
     }
-    const resolved = resolvePatientOrgId(actor, body.organizationId);
+    const resolved = await resolvePatientOrgId(actor, body.organizationId);
     if (typeof resolved !== "string") {
       return Response.json({ ok: false, error: resolved.error }, { status: 400 });
     }
     organizationId = resolved;
     patientId = actor.patientId;
 
-    const settings = await getProviderSettings(slot.providerId);
-    if (settings.whoCanChange === "staff_only") {
-      return Response.json(
-        { ok: false, error: "Este profesional no toma turnos online. Escribile a recepción o usá el asistente." },
-        { status: 403 },
-      );
+    if ((await getProvider(slot.providerId))?.organizationId !== organizationId) {
+      return Response.json({ ok: false, error: "Ese horario no es de ese consultorio." }, { status: 400 });
+    }
+    if (!(await patientCanBook(organizationId, slot.providerId))) {
+      return Response.json({ ok: false, error: PATIENT_BOOKING_OFF_MESSAGE }, { status: 403 });
     }
     if (!(await patientInOrg(patientId, organizationId))) await joinPatientOrg(patientId, organizationId);
   } else {
@@ -89,7 +95,23 @@ export async function POST(req: Request) {
     }
   }
 
-  const res = await bookAppointment({ organizationId, patientId, slotId, reason, createdVia: "front-desk" });
+  const resolved = await resolveBookingItem({
+    orgId: organizationId,
+    providerId: slot.providerId,
+    itemId: body.itemId?.trim() || undefined,
+    reason,
+    forPatient: actor.role === "paciente",
+  });
+  if (!resolved.ok) return Response.json({ ok: false, error: resolved.error }, { status: 403 });
+
+  const res = await bookAppointment({
+    organizationId,
+    patientId,
+    slotId,
+    reason,
+    createdVia: "front-desk",
+    itemId: resolved.item?.id,
+  });
   if (!res.ok) return Response.json(res, { status: 409 });
 
   const [provider, org] = await Promise.all([

@@ -3,10 +3,14 @@ import {
   activePinResetCode,
   createPinResetCode,
   findLogin,
+  getOrganization,
   getPatient,
+  membershipsForUser,
+  patientOrgs,
 } from "@/lib/db/repo";
 import { hashPin as hashCode } from "@/lib/auth/pin";
-import { getNotifier, type NotifyChannel } from "@/lib/notify";
+import { clientIp, lockedForSeconds, recordFailure } from "@/lib/auth/throttle";
+import { getNotifier, toE164, whatsappCredentialsSet, type NotifyChannel } from "@/lib/notify";
 
 /**
  * Step 1 of patient PIN recovery: send a one-time code to the email (or, if
@@ -43,6 +47,13 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, error: "Indicá tu email o DNI." }, { status: 400 });
   }
 
+  // Anti-abuso: máx. 5 pedidos por cuenta y 20 por IP cada 24 h (cada pedido manda un mail/SMS
+  // y da 5 intentos nuevos de adivinar el código). La respuesta sigue siendo la genérica.
+  const idKey = `reset:id:${(email ?? dni ?? "").trim().toLowerCase().replace(/[.\s]/g, "")}`;
+  const ipKey = `reset:ip:${clientIp(req)}`;
+  if ((await lockedForSeconds([idKey, ipKey])) > 0) return Response.json(GENERIC);
+  await Promise.all([recordFailure({ key: idKey, max: 5 }), recordFailure({ key: ipKey, max: 20 })]);
+
   // Server-side only — the HTTP response stays identical regardless. Helps in
   // dev (the LogNotifier transport) to see why a code wasn't sent.
   const trace = (why: string) => console.info(`[pin-reset] sin envío: ${why}`);
@@ -62,8 +73,25 @@ export async function POST(req: Request) {
 
   const patient = user.patientId ? await getPatient(user.patientId) : undefined;
   const phone = user.phone?.trim() || patient?.phone?.trim();
-  const useChannel: NotifyChannel = channel === "sms" && phone ? "sms" : "email";
-  const to = useChannel === "sms" ? phone : user.email;
+  // WhatsApp sends from the number of one of the person's consultorios (the
+  // first that configured one); no org with a number → falls back to SMS/email.
+  let waFrom: string | undefined;
+  if (channel === "whatsapp" && phone && whatsappCredentialsSet()) {
+    const orgIds = user.patientId
+      ? (await patientOrgs(user.patientId)).map((o) => o.id)
+      : (await membershipsForUser(user.id)).map((m) => m.organizationId);
+    for (const id of orgIds) {
+      waFrom = toE164((await getOrganization(id))?.whatsappFrom);
+      if (waFrom) break;
+    }
+  }
+  const useChannel: NotifyChannel =
+    waFrom
+      ? "whatsapp"
+      : channel === "sms" && phone
+        ? "sms"
+        : "email";
+  const to = useChannel === "email" ? user.email : phone;
   if (!to) {
     trace("el paciente no tiene email ni teléfono en la ficha");
     return Response.json(GENERIC);
@@ -76,13 +104,14 @@ export async function POST(req: Request) {
     codeHash: hash,
     codeSalt: salt,
     channel: useChannel,
-    sentTo: useChannel === "sms" ? maskPhone(to) : maskEmail(to),
+    sentTo: useChannel === "email" ? maskEmail(to) : maskPhone(to),
     ttlMinutes: CODE_TTL_MIN,
   });
 
   await getNotifier().send({
     channel: useChannel,
     to,
+    from: waFrom,
     subject: "Código para restablecer tu PIN",
     body:
       `Tu código para restablecer el PIN es ${code}. ` +

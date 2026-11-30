@@ -39,7 +39,8 @@ interface Ctx {
 }
 
 function staffCtx(actor: Actor, source: StockSource): Ctx | undefined {
-  if (actor.role === "paciente" || !actor.activeOrg) return undefined;
+  // Por ahora el stock es solo de administradores: ni verlo ni tocarlo para el resto del equipo.
+  if (actor.role === "paciente" || !actor.activeOrg?.canAdmin) return undefined;
   return { orgId: actor.activeOrg.id, actor, who: { id: actor.userId, name: actor.name, source } };
 }
 
@@ -53,7 +54,7 @@ export async function canManageStock(actor: Actor): Promise<boolean> {
 
 async function manageCtx(actor: Actor, source: StockSource): Promise<Result<{ ctx: Ctx }>> {
   const ctx = staffCtx(actor, source);
-  if (!ctx) return fail("Solo el equipo del consultorio puede usar el stock.", 403);
+  if (!ctx) return fail("El stock lo maneja un administrador del consultorio.", 403);
   if (!(await canManageStock(actor)))
     return fail("Tu consultorio no habilitó a tu rol para modificar el stock. Pedile a un administrador.", 403);
   return { ok: true, ctx };
@@ -103,7 +104,7 @@ export interface StockOverview {
 
 export async function stockOverview(actor: Actor): Promise<Result<{ overview: StockOverview }>> {
   const ctx = staffCtx(actor, "manual");
-  if (!ctx) return fail("Solo el equipo del consultorio puede ver el stock.", 403);
+  if (!ctx) return fail("El stock lo maneja un administrador del consultorio.", 403);
   const [items, settings, canManage] = await Promise.all([
     listStockItems(ctx.orgId),
     getStockSettings(ctx.orgId),
@@ -129,14 +130,14 @@ export async function stockOverview(actor: Actor): Promise<Result<{ overview: St
 
 export async function stockHistory(actor: Actor, itemId?: string, limit = 100) {
   const ctx = staffCtx(actor, "manual");
-  if (!ctx) return fail("Solo el equipo del consultorio puede ver el stock.", 403);
+  if (!ctx) return fail("El stock lo maneja un administrador del consultorio.", 403);
   return { ok: true as const, movements: await listStockMovements(ctx.orgId, itemId, Math.min(limit, 500)) };
 }
 
 /** Busca productos por nombre (sin tildes ni mayúsculas); el agente lo usa para no adivinar. */
 export async function findStockItems(actor: Actor, query: string): Promise<Result<{ matches: StockItem[] }>> {
   const ctx = staffCtx(actor, "agent");
-  if (!ctx) return fail("Solo el equipo del consultorio puede ver el stock.", 403);
+  if (!ctx) return fail("El stock lo maneja un administrador del consultorio.", 403);
   const q = normName(query.trim());
   const items = await listStockItems(ctx.orgId);
   const exact = items.filter((i) => normName(i.name) === q);

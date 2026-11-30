@@ -224,10 +224,10 @@ persona lo elige la primera vez con **"Olvidé mi PIN"**:
 
 El envío sale por [`src/lib/notify`](src/lib/notify) — el proveedor se elige **por
 canal**, según qué credenciales estén seteadas (no un switch global): `email` va
-por Resend si hay `RESEND_API_KEY`, `sms` va por Twilio si hay
+por SMTP/nodemailer si hay `SMTP_USER`/`SMTP_PASS`, si no por Resend si hay `RESEND_API_KEY`, `sms` va por Twilio si hay
 `TWILIO_ACCOUNT_SID`/`TWILIO_AUTH_TOKEN`/`TWILIO_FROM`; un canal sin credenciales
 cae a imprimir el código en la consola del server (alcanza para dev y un primer
-deploy). WhatsApp queda como tipo de canal para el futuro, todavía sin implementar.
+deploy). `whatsapp` va por Twilio con el número de WhatsApp del consultorio (ver §8, "WhatsApp"); sin credenciales cae a la consola.
 
 **Altas (todas siguen el mismo patrón DNI-first):**
 
@@ -528,7 +528,7 @@ turnos ya tomados nunca se tocan aunque queden fuera del horario nuevo — la
 respuesta informa cuántos quedaron en conflicto (`conflicts`) para avisar sin
 bloquear ni cancelar nada. Un cron diario (`GET /api/cron/regenerate-schedules`,
 ver §8) hace lo mismo para todos los profesionales activos, para que la
-ventana de agenda generada siga rodando hacia adelante.
+ventana general (90 días) siga rodando. Además `listOpenSlots` genera perezosamente (`ensureSlotWindow`) cualquier fecha consultada a partir del horario configurado, sin tope de futuro: el horario vale para siempre hasta que alguien lo edite, sin depender del cron.
 
 Panel derecho del staff: _Mi perfil_ (+ _Horario de trabajo_ si es médico),
 _Consultorio_ (dirección + localidad, horarios, teléfono) y —solo para el
@@ -637,10 +637,11 @@ migración nueva: un archivo `NNNN_algo.sql` en `src/lib/db/migrations/` y
 | `DATABASE_URL_DIRECT` | ✅ para migrar | **Session pooler** de Supabase (puerto 5432, no "Direct connection" — ver nota arriba) — solo la usa `npm run db:migrate`. |
 | `AUTH_SECRET` | ✅ en prod | Firma la cookie de sesión (HMAC). En dev cae a un default; **en producción es obligatoria** y debe medir ≥ 32 chars random o la app no arranca (`openssl rand -base64 48`). |
 | `AGENT_MODEL` | — | Id de modelo Anthropic. Default `claude-haiku-4-5-20251001` (barato para probar; se puede subir a `claude-sonnet-4-5`). |
+| `SMTP_USER` / `SMTP_PASS` | — | Email por SMTP (nodemailer) con un Gmail del consultorio: `SMTP_PASS` es una **contraseña de aplicación** de Google (16 letras, exige verificación en 2 pasos; los espacios se ignoran). Gratis, ~500 mails/día. Tiene prioridad sobre Resend. Opcionales: `SMTP_HOST` (default `smtp.gmail.com`), `SMTP_PORT` (default `465`; con `587` usa STARTTLS) y `MAIL_FROM` (ej. `Klavdia <consultorio@gmail.com>`; Gmail solo deja enviar como la misma cuenta o un alias verificado). |
 | `RESEND_API_KEY` | — | API key de [resend.com](https://resend.com) (**API Keys**). Si está seteada, los mensajes de canal `email` (código de recuperación de PIN, confirmación/cancelación/recordatorio de turno) salen por Resend; si no, se imprimen en la consola del server (alcanza para dev y un primer deploy). Ver [`src/lib/notify`](src/lib/notify). |
 | `RESEND_FROM` | — | Remitente de los mails, ej. `Clavdia <turnos@tudominio.com>` — tiene que ser un dominio verificado en Resend. Default `Clavdia <onboarding@resend.dev>` (solo entrega de forma confiable a la cuenta dueña de Resend; no sirve para pacientes reales). |
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | — | Credenciales de [twilio.com](https://twilio.com). Si las tres variables de Twilio están seteadas, los mensajes de canal `sms` (hoy, el código de recuperación de PIN por SMS) salen por Twilio; si no, se imprimen en la consola del server. |
-| `TWILIO_FROM` | — | Número de Twilio con capacidad SMS, en formato E.164 (ej. `+14155238886`). Es un recurso distinto de `TWILIO_WHATSAPP_FROM` (WhatsApp, todavía no implementado). |
+| `TWILIO_FROM` | — | Número de Twilio con capacidad SMS, en formato E.164 (ej. `+14155238886`). Es un recurso distinto del número de WhatsApp, que carga cada consultorio en la app. |
 | `CRON_SECRET` | recomendada | Secreto compartido que valida al cron externo que llama `GET /api/cron/reminders` y `GET /api/cron/regenerate-schedules` (ver más abajo, mismo chequeo en `src/lib/auth/cron.ts`). Sin esto los endpoints quedan sin autenticación (se loguea un warning). |
 | `SLACK_BOT_TOKEN` | — | Bot token (`xoxb-…`). Sin esto, el human-in-the-loop usa solo el panel de la UI. |
 | `SLACK_SIGNING_SECRET` | — | Verifica la firma de los webhooks de Slack. |
@@ -648,7 +649,7 @@ migración nueva: un archivo `NNNN_algo.sql` en `src/lib/db/migrations/` y
 
 ### Notificaciones por email y recordatorios de turno
 
-Con `RESEND_API_KEY` configurada, el paciente
+Con SMTP (`SMTP_USER`/`SMTP_PASS`) o `RESEND_API_KEY` configurados, el paciente
 recibe un email en tres momentos — todos disparados desde
 [`src/lib/domain/scheduling.ts`](src/lib/domain/scheduling.ts) (booking/cancel)
 o el cron de abajo (recordatorio), nunca duplicados entre el agente y la vista
@@ -688,6 +689,25 @@ misma URL, por ejemplo:
 # crontab -e — corre cada hora
 0 * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://tu-dominio/api/cron/reminders
 ```
+
+### WhatsApp (Twilio) — un número por consultorio
+
+Con `TWILIO_ACCOUNT_SID` y `TWILIO_AUTH_TOKEN` en el servidor, **cada consultorio
+carga su propio número de WhatsApp** (Sistema → Equipo → "WhatsApp del
+consultorio", solo admins; se guarda en `organizations.whatsapp_from`, migración
+0006). Ese número es el remitente de la confirmación, cancelación y recordatorio
+de turno de **ese** consultorio, para pacientes con teléfono en la ficha; sin
+número cargado, el consultorio sigue por email. No hay número global de respaldo:
+un consultorio nunca escribe desde la identidad de otro. "Olvidé mi PIN" ofrece
+WhatsApp usando el número del primer consultorio de la persona que tenga uno.
+El teléfono del paciente se normaliza a E.164 asumiendo Argentina (`toE164` en
+[`src/lib/notify`](src/lib/notify)). Solo salientes por ahora.
+
+Cada número tiene que estar registrado como *WhatsApp sender* en la cuenta de
+Twilio (alta con Meta, por consultorio). Para probar sin eso: cargá como número
+del consultorio el del sandbox de Twilio (`+14155238886`) y que cada tester le
+mande `join <palabra>` desde su WhatsApp. Fuera de la ventana de 24 h,
+producción exige plantillas aprobadas por Meta.
 
 ### Regenerar la agenda desde el horario configurado
 
@@ -946,3 +966,27 @@ src/
 
 El agente hace **tareas administrativas** y escala todo lo clínico. No sustituye
 criterio médico.
+
+
+## App del paciente (PWA) y avisos push
+
+El paciente usa la **misma web, instalada en el celular** (sin App Store ni cuenta de Apple): `app/manifest.ts`
++ íconos en `public/` + `public/sw.js`. Entra en `/` con DNI/email + PIN y ve tres pestañas
+([`patient-app.tsx`](src/app/patient-app.tsx)): **Mi turno** (cuánto falta, demora, avisos), **Chat** con
+Klavdia y **Mis turnos**.
+
+**Avisos push (Web Push, gratis):** el paciente toca «Activar avisos» (en iPhone, primero «Compartir →
+Agregar a inicio»). El dispositivo queda en `push_subscriptions` (migración `0007`). Se manda push cuando
+hay una **demora o un horario que se liberó** (`refreshWaitingNotices`) y en turno **confirmado /
+cancelado / recordatorio** (`appointment-notifications.ts`); si el paciente no tiene push, cae a mail (y
+WhatsApp solo en recordatorios). Config: claves VAPID en `.env.example`. Probar:
+`npm run push:test -- pat_fernandez "Título" "Texto"`.
+
+### Cierre de turnos (atendido / ausente)
+
+Un turno "programado" cuya hora ya pasó se cierra de tres formas: el **médico o recepción** lo marcan
+(*Marcar atendido* / *No vino* en el detalle del turno de Agenda, o `markAttended` / `markNoShow` por chat),
+el **paciente** lo da por terminado desde *Mi turno* («Sí, ya me atendieron» / «No pude ir»), o, si nadie
+lo cierra, **1 h después de su hora se marca "ausente" solo** (`closeStaleAppointments` en `repo.ts`, que corre
+perezosamente al leer la agenda). Un turno ausente no suma a la recaudación, no demora la agenda ni recibe
+avisos. Endpoint: `POST /api/appointments/:id/close` con `{ outcome: "completed" | "no-show" }`.

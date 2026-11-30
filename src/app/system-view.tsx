@@ -5,12 +5,15 @@ import type { Actor, ProviderSettings } from "@/lib/domain/types";
 import { SPECIALTIES } from "@/lib/domain/specialties";
 import { MonthCalendar } from "./system-calendar";
 import { PatientsPanel } from "./system-patients";
+import { PracticasPanel } from "./practicas-panel";
 import { ProviderScheduleCard } from "./schedule-editor";
+import { initials, Pill, SECTION_TITLE as SECTION_LABEL } from "./ui";
 import {
   BTN,
   BTN_DARK,
   CalRow,
   CARD,
+  DurationStatsCard,
   type CalRowItem,
   FIELD,
   fmtDateTime,
@@ -77,10 +80,19 @@ type SystemData =
 
 // ---------------------------------------------------------------------------
 
-export function SystemView({ actor }: { actor: Actor }) {
+export type SystemSection = "agenda" | "pacientes" | "equipo" | "consultorio";
+
+const SECTION_TITLE: Record<SystemSection, string> = {
+  agenda: "Agenda",
+  pacientes: "Pacientes",
+  equipo: "Equipo",
+  consultorio: "Mi consultorio",
+};
+
+export function SystemView({ actor, section = "agenda" }: { actor: Actor; section?: SystemSection }) {
   const [data, setData] = useState<SystemData | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
-  const [staffView, setStaffView] = useState<StaffView>("calendario");
+  const [agendaMode, setAgendaMode] = useState<"calendario" | "lista">("calendario");
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reloadRef = useRef<() => void>(() => {});
 
@@ -88,7 +100,7 @@ export function SystemView({ actor }: { actor: Actor }) {
     const restore = () => {
       try {
         const v = localStorage.getItem(STAFF_VIEW_KEY);
-        if (v === "calendario" || v === "lista" || v === "pacientes" || v === "profesionales") setStaffView(v);
+        if (v === "calendario" || v === "lista") setAgendaMode(v);
       } catch {
         /* ignore */
       }
@@ -96,8 +108,8 @@ export function SystemView({ actor }: { actor: Actor }) {
     restore();
   }, []);
 
-  function changeStaffView(v: StaffView) {
-    setStaffView(v);
+  function changeAgendaMode(v: "calendario" | "lista") {
+    setAgendaMode(v);
     try {
       localStorage.setItem(STAFF_VIEW_KEY, v);
     } catch {
@@ -117,10 +129,18 @@ export function SystemView({ actor }: { actor: Actor }) {
     };
     reloadRef.current = load;
     load();
-    const id = setInterval(load, 5000);
+    // Sin consultar con la pestaña oculta; al volver se refresca enseguida.
+    const id = setInterval(() => {
+      if (!document.hidden) load();
+    }, 5000);
+    const onVisible = () => {
+      if (!document.hidden) load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       alive = false;
       clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [actor.activeOrg?.id]);
 
@@ -140,49 +160,93 @@ export function SystemView({ actor }: { actor: Actor }) {
     [notify, load],
   );
 
-  const isStaff = data?.role === "staff";
-  const wide = actor.role !== "paciente";
+  const isStaff = actor.role !== "paciente";
+  // La agenda en calendario trae su propio panel lateral (resumen del día, nuevo turno, detalle).
+  const sidePanel = section === "agenda" && agendaMode === "lista";
+  const staffView: StaffView =
+    section === "pacientes" ? "pacientes" : section === "equipo" ? "profesionales" : agendaMode;
+
+  // Paciente: su calendario + ficha, dentro de la columna móvil.
+  if (!isStaff) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto md:flex-row">
+        <section className="flex flex-col overflow-hidden md:min-h-0 md:flex-1">
+          <header className="flex flex-wrap items-center justify-between gap-3 px-1 pb-3 pt-2">
+            <h2 className="font-display text-[24px] font-medium leading-tight tracking-[-.01em]">{data?.calendar.title ?? "Mis turnos"}</h2>
+            {data && <NewAppointmentButton data={data} onDone={done} />}
+          </header>
+          {flash && <p className="border-b border-neutral-800 bg-bg px-5 py-2 text-[12px] text-neutral-300">{flash}</p>}
+          <div className="flex-1 overflow-y-auto px-1 py-2">
+            {!data ? (
+              <p className="text-[13px] text-muted">Cargando…</p>
+            ) : (
+              <ListCalendar data={data.calendar} showProvider={false} onDone={done} />
+            )}
+          </div>
+        </section>
+        <div className="flex w-full flex-col gap-4 md:w-80">
+          {data?.role === "paciente" && (
+            <>
+              <PatientProfile p={data.profile} />
+              {data.changeRequests.length > 0 && <PatientChangeRequests items={data.changeRequests} />}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 md:min-h-0 md:flex-row">
-      <section className="flex min-h-[55vh] flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-surface shadow-card md:min-h-0">
-        <header className="relative flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
-          {isStaff && data ? (
-            <div className="flex rounded-pill border border-hairline p-0.5 text-[12px] font-semibold">
-              {([
-                "calendario",
-                "lista",
-                "pacientes",
-                ...(data.role === "staff" && data.me.canAdmin ? (["profesionales"] as const) : []),
-              ] as StaffView[]).map((v) => (
+    <div
+      className={`grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] ${sidePanel ? "lg:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
+    >
+      <main className="flex min-h-0 min-w-0 flex-col">
+        <header className="flex shrink-0 flex-wrap items-end gap-3.5 px-7 pb-2 pt-7 sm:px-10">
+          <div className="flex min-w-0 flex-col">
+            <h2 className="font-display text-[26px] font-medium leading-tight tracking-[-.01em]">{SECTION_TITLE[section]}</h2>
+            <span className="mt-1.5 truncate text-[14px] text-neutral-400">
+              {actor.activeOrg?.name}
+            </span>
+          </div>
+          <span className="flex-1" />
+          {section === "agenda" && (
+            <div className="flex rounded-md border border-neutral-800 p-0.5 text-[12.5px]">
+              {(["calendario", "lista"] as const).map((v) => (
                 <button
                   key={v}
-                  onClick={() => changeStaffView(v)}
-                  className={`rounded-pill px-3 py-1 capitalize transition-colors ${
-                    staffView === v ? "bg-ink text-white" : "text-muted hover:text-ink"
+                  onClick={() => changeAgendaMode(v)}
+                  className={`touch-lg rounded-[6px] px-3 py-[5px] capitalize transition-colors ${
+                    agendaMode === v ? "bg-accent-900 text-accent-200" : "text-neutral-400 hover:text-fg"
                   }`}
                 >
                   {v}
                 </button>
               ))}
             </div>
-          ) : (
-            <h2 className="text-[15px] font-semibold tracking-tight text-ink">
-              {data?.calendar.title ?? "Calendario"}
-            </h2>
           )}
-          {data && (!isStaff || staffView === "lista") && (
-            <NewAppointmentButton data={data} onDone={done} />
-          )}
+          {data && section === "agenda" && agendaMode === "lista" && <NewAppointmentButton data={data} onDone={done} />}
         </header>
 
         {flash && (
-          <p className="border-b border-hairline bg-canvas px-5 py-2 text-[12px] text-ink/80">{flash}</p>
+          <p className="animate-cl-in border-b border-neutral-800 bg-surface px-7 py-2 text-[12.5px] text-neutral-300">
+            {flash}
+          </p>
         )}
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6 sm:px-10">
           {!data ? (
             <p className="text-[13px] text-muted">Cargando…</p>
+          ) : data.role === "staff" && section === "consultorio" ? (
+            <div className="mx-auto flex max-w-[860px] flex-col gap-4">
+              <StaffSidePanel data={data} onDone={done} />
+              {data.me.canAdmin && (
+                <>
+                  <PatientBookingPanel onDone={done} />
+                  <WhatsAppPanel onDone={done} />
+                  <PracticasPanel onDone={done} />
+                </>
+              )}
+            </div>
           ) : data.role === "staff" && staffView === "calendario" ? (
             <MonthCalendar role={data.me.role} onDone={done} />
           ) : data.role === "staff" && staffView === "pacientes" ? (
@@ -190,23 +254,16 @@ export function SystemView({ actor }: { actor: Actor }) {
           ) : data.role === "staff" && staffView === "profesionales" && data.me.canAdmin ? (
             <ProfesionalesPanel data={data} onDone={done} />
           ) : (
-            <ListCalendar data={data.calendar} showProvider={data.role === "staff"} onDone={done} />
+            <ListCalendar data={data.calendar} showProvider onDone={done} />
           )}
         </div>
-        <footer className="border-t border-hairline px-5 py-2 text-center text-[11px] text-muted/70">
-          CLAVDIA · Клавдия
-        </footer>
-      </section>
+      </main>
 
-      <div className={`flex w-full flex-col gap-4 overflow-y-auto md:min-h-0 ${wide ? "md:w-96" : "md:w-80"}`}>
-        {data?.role === "staff" && <StaffSidePanel data={data} onDone={done} />}
-        {data?.role === "paciente" && (
-          <>
-            <PatientProfile p={data.profile} />
-            {data.changeRequests.length > 0 && <PatientChangeRequests items={data.changeRequests} />}
-          </>
-        )}
-      </div>
+      {sidePanel && (
+        <aside className="hidden min-h-0 flex-col gap-4 overflow-y-auto border-l border-neutral-800 px-[18px] py-5 lg:flex">
+          {data?.role === "staff" && <StaffSidePanel data={data} onDone={done} />}
+        </aside>
+      )}
     </div>
   );
 }
@@ -229,7 +286,7 @@ function ListCalendar({
     <div className="space-y-5">
       {data.days.map((d) => (
         <div key={d.date} className="space-y-2">
-          <p className="text-[12px] font-semibold uppercase tracking-wide capitalize text-muted">{d.label}</p>
+          <p className="text-[12px] font-medium uppercase tracking-wide capitalize text-muted">{d.label}</p>
           <div className="space-y-1.5">
             {d.items.map((it) => (
               <CalRow key={it.appointmentId} it={it} showProvider={showProvider} onDone={onDone} />
@@ -313,7 +370,7 @@ function BookingForm({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <p className="text-[13px] font-semibold text-ink">Nuevo turno</p>
+        <p className="text-[13px] font-medium text-ink">Nuevo turno</p>
         <button className="text-[12px] text-muted hover:text-ink" onClick={onClose}>
           cerrar
         </button>
@@ -351,7 +408,7 @@ function BookingForm({
         </p>
       )}
 
-      {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
+      {error && <p className="text-[12px] text-neutral-200">{error}</p>}
     </div>
   );
 }
@@ -371,8 +428,22 @@ function StaffSidePanel({
 
   return (
     <>
+      {data.organization && (
+        <aside className={CARD}>
+          <h3 className="text-[14px] font-medium tracking-tight text-ink">Consultorio</h3>
+          <div className="space-y-1 text-[13px]">
+            <p className="font-medium text-ink">{data.organization.name}</p>
+            <InfoRow
+              label="Dirección"
+              value={[data.organization.address, data.organization.city].filter(Boolean).join(", ")}
+            />
+            <InfoRow label="Horarios" value={data.organization.hours} />
+            <InfoRow label="Teléfono" value={data.organization.phone} />
+          </div>
+        </aside>
+      )}
       <aside className={CARD}>
-        <h3 className="text-[14px] font-semibold tracking-tight text-ink">Mi perfil</h3>
+        <h3 className="text-[14px] font-medium tracking-tight text-ink">Mi perfil</h3>
         <div className="space-y-0.5 text-[13px]">
           <p className="font-medium text-ink">{data.me.name}</p>
           <p className="text-muted">{roleLabel}</p>
@@ -387,22 +458,10 @@ function StaffSidePanel({
         <ChangePolicyCard settings={data.providerSettings} onDone={onDone} />
       )}
 
+      <DurationStatsCard />
+
       {data.changeRequests.length > 0 && <ChangeRequestsCard items={data.changeRequests} onDone={onDone} />}
 
-      {data.organization && (
-        <aside className={CARD}>
-          <h3 className="text-[14px] font-semibold tracking-tight text-ink">Consultorio</h3>
-          <div className="space-y-1 text-[13px]">
-            <p className="font-medium text-ink">{data.organization.name}</p>
-            <InfoRow
-              label="Dirección"
-              value={[data.organization.address, data.organization.city].filter(Boolean).join(", ")}
-            />
-            <InfoRow label="Horarios" value={data.organization.hours} />
-            <InfoRow label="Teléfono" value={data.organization.phone} />
-          </div>
-        </aside>
-      )}
     </>
   );
 }
@@ -420,18 +479,18 @@ function ProfesionalesPanel({
 }) {
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-[14px] font-semibold tracking-tight text-ink">
-          Profesionales <span className="text-[11px] font-normal text-muted">({data.providers.length})</span>
-        </h3>
+      <div className="max-w-md">
+        <AddProfessional onDone={onDone} />
       </div>
+
+      <h3 className={SECTION_LABEL}>Profesionales ({data.providers.length})</h3>
 
       {data.providers.length === 0 ? (
         <p className="text-[13px] text-muted">
           Todavía no hay profesionales. Agregá el primero acá abajo o desde el chat.
         </p>
       ) : (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="flex flex-col">
           {data.providers.map((p) => (
             <ProviderRow key={p.id} provider={p} canEditSchedule={data.me.canAdmin} onDone={onDone} />
           ))}
@@ -440,11 +499,7 @@ function ProfesionalesPanel({
 
       <AdminsPanel me={data.me} onDone={onDone} />
 
-      <div className="max-w-md">
-        <AddProfessional onDone={onDone} />
-      </div>
-
-      {data.providers.length === 0 && <OnboardingChecklist />}
+      {data.providers.length === 0 && <OnboardingChecklist providers={data.providers.length} />}
     </div>
   );
 }
@@ -457,6 +512,154 @@ type OrgMember = {
   specialty?: string;
   isAdmin: boolean;
 };
+
+/** ¿Los pacientes reservan turnos por su cuenta? Solo lo ve y cambia quien administra. */
+function PatientBookingPanel({ onDone }: { onDone: (msg: string) => void }) {
+  const [mode, setMode] = useState<"off" | "open" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/organizations/booking")
+      .then((r) => r.json())
+      .then((d) => {
+        if (!cancelled && d.ok && d.canAdmin) setMode(d.patientBooking);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function toggle() {
+    if (!mode) return;
+    const next = mode === "open" ? "off" : "open";
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch("/api/organizations/booking", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ patientBooking: next }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) {
+        setError(d.error ?? "No se pudo guardar.");
+        return;
+      }
+      setMode(d.patientBooking);
+      onDone(next === "open" ? "Los pacientes ya pueden reservar solos." : "Los turnos los agenda solo recepción.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (mode === null) return null;
+
+  const on = mode === "open";
+  return (
+    <section className="space-y-3">
+      <h3 className={SECTION_LABEL}>Reserva de turnos por pacientes</h3>
+      <div className="flex items-center justify-between gap-4 rounded-lg border border-neutral-800 bg-surface p-4 light:rounded-[14px] light:border-transparent">
+        <div>
+          <p className="text-[14.5px]">{on ? "Reserva online activada" : "Reserva online desactivada"}</p>
+          <p className="mt-0.5 text-[13px] leading-normal text-neutral-400">
+            {on
+              ? "Los pacientes buscan y reservan horarios por su cuenta. Cada profesional puede restringirlo en su agenda."
+              : "Solo recepción y los profesionales agendan. Los pacientes no ven horarios disponibles."}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label="Reserva online"
+          onClick={toggle}
+          disabled={busy}
+          className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50 ${on ? "bg-fg" : "bg-neutral-800"}`}
+        >
+          <span
+            className={`absolute top-0.5 h-4 w-4 rounded-full transition-all ${on ? "right-0.5 bg-bg" : "left-0.5 bg-neutral-500"}`}
+          />
+        </button>
+      </div>
+      {error && <p className="text-[12px] text-red-600">{error}</p>}
+    </section>
+  );
+}
+
+/** Número de WhatsApp propio del consultorio — remitente de los avisos a sus pacientes. */
+function WhatsAppPanel({ onDone }: { onDone: (msg: string) => void }) {
+  const [value, setValue] = useState<string | null>(null);
+  const [saved, setSaved] = useState("");
+  const [providerReady, setProviderReady] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/organizations/whatsapp")
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled || !d.ok) return;
+        setValue(d.whatsappFrom);
+        setSaved(d.whatsappFrom);
+        setProviderReady(d.providerReady);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch("/api/organizations/whatsapp", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ whatsappFrom: value }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) {
+        setError(d.error ?? "No se pudo guardar.");
+        return;
+      }
+      setValue(d.whatsappFrom);
+      setSaved(d.whatsappFrom);
+      onDone(d.message ?? "Listo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (value === null) return null;
+
+  return (
+    <section className="space-y-3">
+      <h3 className={SECTION_LABEL}>WhatsApp del consultorio</h3>
+      <div className="flex flex-col gap-3 rounded-lg border border-neutral-800 bg-surface p-4 light:rounded-[14px] light:border-transparent">
+        <p className="text-[13px] leading-normal text-neutral-400">
+          Desde este número salen los avisos de turno a tus pacientes. Vacío = se avisa por email.
+          {!providerReady && " (Falta configurar Twilio en el servidor: por ahora no se envía.)"}
+        </p>
+        <div className="flex gap-2">
+          <input
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder="+54 9 11 5555 1234"
+            aria-label="Número de WhatsApp del consultorio"
+            className={`${FIELD} min-w-0 flex-1`}
+          />
+          <button className={`${BTN} h-9`} disabled={busy || value === saved} onClick={save}>
+            Guardar
+          </button>
+        </div>
+      </div>
+      {error && <p className="text-[12px] text-neutral-200">{error}</p>}
+    </section>
+  );
+}
 
 /** Quién administra el consultorio — designar / quitar admins entre el equipo. */
 function AdminsPanel({
@@ -511,22 +714,26 @@ function AdminsPanel({
 
   return (
     <div className="space-y-2">
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">Administradores</h3>
-      <p className="text-[12px] text-muted">
-        Pueden dar de alta/baja al equipo y designar otros administradores.
+      <h3 className={SECTION_LABEL}>Administradores</h3>
+      <p className="text-[13px] text-neutral-400">
+        Pueden dar de alta o baja al equipo y designar otros administradores.
       </p>
-      <div className="divide-y divide-hairline rounded-lg border border-hairline">
+      <div className="flex flex-col">
         {members.map((m) => (
-          <div key={m.userId} className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-            <div>
-              <p className="text-[13px] font-medium text-ink">
+          <div key={m.userId} className="cl-row flex items-center gap-3.5 border-b border-neutral-800 py-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-neutral-800 text-[12px] text-neutral-400">
+              {initials(m.name)}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[14.5px] text-ink">
                 {m.name}
-                {m.userId === me.userId && <span className="ml-1.5 text-[11px] font-normal text-muted">(vos)</span>}
+                {m.userId === me.userId && <span className="ml-1.5 text-[12px] text-neutral-500">(vos)</span>}
               </p>
-              <p className="text-[12px] text-muted">{m.role === "medico" ? m.specialty ?? "Médico/a" : "Recepción"}</p>
+              <p className="text-[12.5px] text-neutral-500">{m.role === "medico" ? m.specialty ?? "Médico/a" : "Recepción"}</p>
             </div>
+            {m.isAdmin && <Pill className="!border-accent !text-fg">Admin</Pill>}
             <button
-              className="shrink-0 text-[11px] font-medium text-muted hover:text-ink disabled:opacity-50"
+              className={`${BTN} h-7 shrink-0 text-[12px]`}
               disabled={busyId === m.userId}
               onClick={() => toggle(m)}
             >
@@ -535,7 +742,7 @@ function AdminsPanel({
           </div>
         ))}
       </div>
-      {error && <p className="text-[11px] text-[#c0392b]">{error}</p>}
+      {error && <p className="text-[11px] text-neutral-200">{error}</p>}
     </div>
   );
 }
@@ -579,26 +786,27 @@ function ProviderRow({
   }
 
   return (
-    <div className={`rounded-lg border px-3.5 py-3 ${provider.active ? "border-hairline" : "border-hairline bg-canvas opacity-70"}`}>
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <p className="text-[13px] font-medium text-ink">
-            {provider.name}
-            {!provider.active && <span className="ml-1.5 text-[11px] font-normal text-muted">(de baja)</span>}
-          </p>
-          <p className="text-[12px] text-muted">
+    <div className={`cl-row border-b border-neutral-800 py-3 ${provider.active ? "" : "opacity-70"}`}>
+      <div className="flex items-center gap-3.5">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-neutral-800 text-[12px] text-neutral-400">
+          {initials(provider.name)}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[14.5px] text-ink">{provider.name}</p>
+          <p className="truncate text-[12.5px] text-neutral-500">
             {provider.specialty} · {provider.roomLabel}
           </p>
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1">
+        <Pill className={provider.active ? "!border-accent !text-fg" : ""}>{provider.active ? "Activo" : "De baja"}</Pill>
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
-            className="text-[11px] font-medium text-muted hover:text-ink"
+            className={`${BTN} h-7 text-[12px]`}
             onClick={() => setShowSchedule((v) => !v)}
           >
             {showSchedule ? "Ocultar horario" : "Horario"}
           </button>
           <button
-            className="text-[11px] font-medium text-muted hover:text-ink disabled:opacity-50"
+            className={`${BTN} h-7 text-[12px]`}
             disabled={busy}
             onClick={toggle}
           >
@@ -606,7 +814,7 @@ function ProviderRow({
           </button>
         </div>
       </div>
-      {error && <p className="mt-1 text-[11px] text-[#c0392b]">{error}</p>}
+      {error && <p className="mt-1 text-[11px] text-neutral-200">{error}</p>}
       {showSchedule && (
         <div className="mt-2">
           <ProviderScheduleCard providerId={provider.id} canEdit={canEditSchedule} onDone={onDone} />
@@ -670,22 +878,22 @@ function AddProfessional({ onDone }: { onDone: (msg: string) => void }) {
 
   if (!open) {
     return (
-      <button className={BTN} onClick={() => setOpen(true)}>
+      <button className={`${BTN_DARK} h-9 px-4 text-[13px]`} onClick={() => setOpen(true)}>
         + Agregar al equipo
       </button>
     );
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-hairline p-3">
-      <div className="flex items-center justify-between">
-        <p className="text-[13px] font-semibold text-ink">Nueva persona</p>
-        <button className="text-[12px] text-muted hover:text-ink" onClick={() => setOpen(false)}>
-          cerrar
+    <div className="grid max-w-2xl gap-4 rounded-lg border border-neutral-800 bg-surface p-5 sm:grid-cols-2 light:rounded-[14px] light:border-transparent">
+      <div className="flex items-center justify-between sm:col-span-2">
+        <h3 className="font-display text-[20px] font-medium leading-tight tracking-[-.01em]">Nueva persona</h3>
+        <button className={`${BTN} h-7 text-[12px]`} onClick={() => setOpen(false)}>
+          Cerrar
         </button>
       </div>
 
-      <div className="flex rounded-md border border-hairline p-0.5 text-[12px] font-semibold">
+      <div className="flex w-fit rounded-md border border-neutral-800 p-0.5 text-[12.5px] sm:col-span-2">
         {(
           [
             ["medico", "Profesional"],
@@ -695,8 +903,8 @@ function AddProfessional({ onDone }: { onDone: (msg: string) => void }) {
           <button
             key={v}
             onClick={() => setRole(v)}
-            className={`flex-1 rounded-[5px] px-2 py-1 transition-colors ${
-              role === v ? "bg-ink text-white" : "text-muted hover:text-ink"
+            className={`rounded-[6px] px-3 py-1.5 transition-colors ${
+              role === v ? "bg-accent-800 text-fg" : "text-neutral-400 hover:text-fg"
             }`}
           >
             {label}
@@ -704,21 +912,21 @@ function AddProfessional({ onDone }: { onDone: (msg: string) => void }) {
         ))}
       </div>
 
-      <input value={f.dni} onChange={set("dni")} placeholder="DNI" className={FIELD} />
-      <p className="text-[11px] text-muted">
+      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">DNI</span><input value={f.dni} onChange={set("dni")} className={FIELD} /></label>
+      <p className="text-[12px] text-neutral-500 sm:col-span-2">
         Si ya está en el sistema, con el DNI alcanza. Si es nuevo/a, completá también:
       </p>
-      <input
-        value={f.name}
-        onChange={set("name")}
-        placeholder={role === "medico" ? "Nombre con título (Dra. Laura Gómez)" : "Nombre y apellido"}
-        className={FIELD}
-      />
-      <input type="email" value={f.email} onChange={set("email")} placeholder="Email para ingresar / recuperar PIN" className={FIELD} />
-      <input value={f.phone} onChange={set("phone")} placeholder="Teléfono" className={FIELD} />
+      <label className="block space-y-1.5">
+        <span className="text-[12px] text-neutral-500">{role === "medico" ? "Nombre con título (Dra. Laura Gómez)" : "Nombre y apellido"}</span>
+        <input value={f.name} onChange={set("name")} className={FIELD} />
+      </label>
+      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Email para ingresar / recuperar PIN</span><input type="email" value={f.email} onChange={set("email")} className={FIELD} /></label>
+      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Teléfono</span><input value={f.phone} onChange={set("phone")} className={FIELD} /></label>
 
       {role === "medico" && (
         <>
+          <label className="block space-y-1.5">
+          <span className="text-[12px] text-neutral-500">Tipo de profesional</span>
           <select value={f.specialty} onChange={set("specialty")} className={FIELD}>
             <option value="">Tipo de profesional…</option>
             {SPECIALTIES.map((s) => (
@@ -728,6 +936,7 @@ function AddProfessional({ onDone }: { onDone: (msg: string) => void }) {
             ))}
             <option value={OTHER}>Otra…</option>
           </select>
+          </label>
           {f.specialty === OTHER && (
             <input
               value={f.specialtyOther}
@@ -736,32 +945,89 @@ function AddProfessional({ onDone }: { onDone: (msg: string) => void }) {
               className={FIELD}
             />
           )}
-          <input value={f.roomLabel} onChange={set("roomLabel")} placeholder="Consultorio / box (opcional)" className={FIELD} />
+          <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Consultorio / box (opcional)</span><input value={f.roomLabel} onChange={set("roomLabel")} className={FIELD} /></label>
         </>
       )}
 
-      <p className="text-[11px] text-muted">
+      <p className="text-[12px] text-neutral-500 sm:col-span-2">
         La persona entra con su DNI o email y “Olvidé mi PIN” para elegir su PIN.
       </p>
-      <button className={BTN_DARK} disabled={busy || !ready} onClick={submit}>
-        Dar de alta
-      </button>
-      {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
+      <div className="sm:col-span-2">
+        <button className={`${BTN_DARK} h-10 px-4 text-[13px]`} disabled={busy || !ready} onClick={submit}>
+          Dar de alta
+        </button>
+      </div>
+      {error && <p className="text-[12px] text-neutral-200">{error}</p>}
     </div>
   );
 }
 
 /** Shown right after a consultorio is created, while there are no professionals yet. */
-function OnboardingChecklist() {
+const ONBOARDING_HIDDEN_KEY = "clavdia_onboarding_hidden";
+
+/** Guía de primeros pasos: avanza sola con lo que ya está cargado y se puede ocultar. */
+function OnboardingChecklist({ providers }: { providers: number }) {
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    const id = setTimeout(() => {
+      try {
+        setHidden(localStorage.getItem(ONBOARDING_HIDDEN_KEY) === "1");
+      } catch {
+        /* ignore */
+      }
+    }, 0);
+    return () => clearTimeout(id);
+  }, []);
+  if (hidden) return null;
+  const items: { label: string; done: boolean }[] = [
+    { label: "Crear el consultorio", done: true },
+    { label: "Agregá tus profesionales (o pedíselo al chat)", done: providers > 0 },
+    { label: "Revisá dirección y horarios en Mi consultorio", done: false },
+    { label: "Cargá pacientes desde Pacientes o el chat", done: false },
+    { label: "Cada profesional carga sus precios y su política de cambios de turno", done: false },
+  ];
+  const doneCount = items.filter((i) => i.done).length;
   return (
-    <aside className={`${CARD} border-ink/20 bg-canvas`}>
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">Primeros pasos</h3>
-      <ul className="space-y-1.5 text-[12px] text-ink/80">
-        <li>• Agregá tus profesionales acá arriba (o desde el chat).</li>
-        <li>• Revisá dirección y horarios en el panel “Consultorio”.</li>
-        <li>• Cargá pacientes desde la pestaña “Pacientes” o el chat.</li>
-        <li>• Cada profesional carga sus precios y su política de cambios de turno.</li>
+    <aside className={`${CARD} gap-2 p-6`}>
+      <div className="flex items-baseline justify-between">
+        <h3 className="font-display text-[20px] font-medium leading-tight tracking-[-.01em]">Primeros pasos</h3>
+        <span className="text-[13px] tabular-nums text-neutral-400">
+          {doneCount} de {items.length}
+        </span>
+      </div>
+      <div className="my-2 h-1 overflow-hidden rounded-full bg-hairline" role="img" aria-label={`${doneCount} de ${items.length} pasos`}>
+        <div className="h-full origin-left bg-fg transition-transform duration-700" style={{ width: `${(doneCount / items.length) * 100}%` }} />
+      </div>
+      <ul className="flex flex-col">
+        {items.map((it) => (
+          <li key={it.label} className="flex items-center gap-3.5 border-b border-neutral-800 py-3 text-[14.5px] last:border-b-0">
+            <span
+              aria-hidden
+              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] ${it.done ? "border-fg bg-fg text-bg" : "border-neutral-600"}`}
+            >
+              {it.done && (
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="cl-check">
+                  <path pathLength={1} d="M5 12l4 4 10-10" />
+                </svg>
+              )}
+            </span>
+            <span className={it.done ? "text-neutral-500 line-through" : ""}>{it.label}</span>
+          </li>
+        ))}
       </ul>
+      <button
+        className="self-start text-[12.5px] text-neutral-400 hover:text-fg"
+        onClick={() => {
+          try {
+            localStorage.setItem(ONBOARDING_HIDDEN_KEY, "1");
+          } catch {
+            /* ignore */
+          }
+          setHidden(true);
+        }}
+      >
+        Ocultar esta guía
+      </button>
     </aside>
   );
 }
@@ -791,7 +1057,7 @@ function ChangePolicyCard({
 
   return (
     <aside className={CARD}>
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">Cambios de turno (mi agenda)</h3>
+      <h3 className="text-[14px] font-medium tracking-tight text-ink">Cambios de turno (mi agenda)</h3>
 
       <Toggle
         label="¿Quién puede sacar o cambiar turnos?"
@@ -833,7 +1099,7 @@ function Toggle({
 }) {
   return (
     <div className="space-y-1.5">
-      <p className="text-[12px] font-semibold text-ink">{label}</p>
+      <p className="text-[12px] font-medium text-ink">{label}</p>
       <div className="flex flex-col gap-1">
         {options.map((o) => (
           <button
@@ -842,7 +1108,7 @@ function Toggle({
             onClick={() => onChange(o.value)}
             className={`rounded-md border px-2.5 py-1.5 text-left text-[12px] transition-colors ${
               o.value === value
-                ? "border-ink bg-ink text-white"
+                ? "border-accent bg-accent-900 text-accent-200"
                 : "border-hairline text-ink hover:border-ink disabled:opacity-40"
             }`}
           >
@@ -857,7 +1123,7 @@ function Toggle({
 function ChangeRequestsCard({ items, onDone }: { items: ChangeReq[]; onDone: (msg: string) => void }) {
   return (
     <aside className={CARD}>
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">
+      <h3 className="text-[14px] font-medium tracking-tight text-ink">
         Pedidos de cambio <span className="text-[11px] text-muted">({items.length})</span>
       </h3>
       {items.map((it) => (
@@ -897,16 +1163,16 @@ function ChangeRequestRow({ it, onDone }: { it: ChangeReq; onDone: (msg: string)
 
   return (
     <div className="space-y-2 rounded-lg border border-hairline p-3">
-      <p className="text-[13px] font-semibold text-ink">
+      <p className="text-[13px] font-medium text-ink">
         {it.kind === "cancel" ? "Cancelar" : "Reprogramar"} · {it.patientName}
       </p>
       <p className="text-[12px] text-muted">
         {it.providerName} · {fmtDateTime(it.currentStart)}
         {it.reason ? ` · ${it.reason}` : ""}
       </p>
-      <p className="text-[11px] text-muted/80">Pedido por {it.requestedBy}</p>
+      <p className="text-[11px] text-neutral-500">Pedido por {it.requestedBy}</p>
       {it.appointmentStatus && it.appointmentStatus !== "scheduled" && (
-        <p className="text-[11px] text-[#9a6a1f]">El turno ya está {it.appointmentStatus}.</p>
+        <p className="text-[11px] text-neutral-300">El turno ya está {it.appointmentStatus}.</p>
       )}
       <div className="flex gap-2">
         <button className={BTN_DARK} disabled={busy} onClick={() => decide(true)}>
@@ -916,7 +1182,7 @@ function ChangeRequestRow({ it, onDone }: { it: ChangeReq; onDone: (msg: string)
           Rechazar
         </button>
       </div>
-      {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
+      {error && <p className="text-[12px] text-neutral-200">{error}</p>}
     </div>
   );
 }
@@ -928,13 +1194,13 @@ function ChangeRequestRow({ it, onDone }: { it: ChangeReq; onDone: (msg: string)
 function PatientChangeRequests({ items }: { items: ChangeReq[] }) {
   return (
     <aside className={CARD}>
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">Mis pedidos de cambio</h3>
+      <h3 className="text-[14px] font-medium tracking-tight text-ink">Mis pedidos de cambio</h3>
       {items.map((it) => (
         <div key={it.id} className="rounded-lg border border-hairline px-3 py-2">
           <p className="text-[12px] font-medium text-ink">
             {it.kind === "cancel" ? "Cancelación" : "Reprogramación"} · {fmtDateTime(it.currentStart)}
           </p>
-          <p className="text-[11px] text-[#9a6a1f]">En revisión del profesional.</p>
+          <p className="text-[11px] text-neutral-300">En revisión del profesional.</p>
         </div>
       ))}
     </aside>
@@ -945,7 +1211,7 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   if (!value) return null;
   return (
     <p className="text-muted">
-      <span className="text-ink/50">{label}: </span>
+      <span className="text-neutral-500">{label}: </span>
       {value}
     </p>
   );
@@ -960,9 +1226,9 @@ function PatientProfile({ p }: { p: Extract<SystemData, { role: "paciente" }>["p
 
   return (
     <aside className={CARD}>
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">Mi ficha</h3>
+      <h3 className="text-[14px] font-medium tracking-tight text-ink">Mi ficha</h3>
       <div className="space-y-0.5 text-[13px]">
-        <p className="text-[15px] font-semibold text-ink">{p.fullName}</p>
+        <p className="text-[15px] font-medium text-ink">{p.fullName}</p>
         <p className="text-muted">
           DNI {p.dni} · nació el {dob}
         </p>
@@ -975,7 +1241,7 @@ function PatientProfile({ p }: { p: Extract<SystemData, { role: "paciente" }>["p
       <Chips title="Condiciones activas" items={p.activeConditions} empty="Sin condiciones registradas." />
 
       <div className="space-y-1.5">
-        <p className="text-[12px] font-semibold uppercase tracking-wide text-muted">Medicación</p>
+        <p className="text-[12px] font-medium uppercase tracking-wide text-muted">Medicación</p>
         {p.medications.length === 0 && <p className="text-[12px] text-muted">Sin medicación registrada.</p>}
         {p.medications.map((m, i) => (
           <div key={i} className="flex items-center justify-between rounded-lg border border-hairline px-3 py-1.5">
@@ -983,7 +1249,7 @@ function PatientProfile({ p }: { p: Extract<SystemData, { role: "paciente" }>["p
               {m.name} <span className="text-muted">{m.dose}</span>
             </span>
             {m.chronic && (
-              <span className="rounded-full bg-canvas px-2 py-0.5 text-[10px] font-semibold text-muted">crónica</span>
+              <span className="rounded-full bg-neutral-900 px-2 py-0.5 text-[10px] font-medium text-muted">crónica</span>
             )}
           </div>
         ))}
@@ -997,7 +1263,7 @@ function PatientProfile({ p }: { p: Extract<SystemData, { role: "paciente" }>["p
 function Chips({ title, items, empty }: { title: string; items: string[]; empty: string }) {
   return (
     <div className="space-y-1.5">
-      <p className="text-[12px] font-semibold uppercase tracking-wide text-muted">{title}</p>
+      <p className="text-[12px] font-medium uppercase tracking-wide text-muted">{title}</p>
       {items.length === 0 ? (
         <p className="text-[12px] text-muted">{empty}</p>
       ) : (

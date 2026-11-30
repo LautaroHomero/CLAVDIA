@@ -1,7 +1,9 @@
+import { PATIENT_BOOKING_OFF_MESSAGE, patientCanBook, resolveBookingItem } from "@/lib/domain/booking-policy";
 import { z } from "zod";
 import {
   addProviderPrice,
   bookSlot,
+  getSlot,
   buildDayReport,
   addMembership,
   cancelAppointmentById,
@@ -11,6 +13,7 @@ import {
   earlierOpeningToday,
   finishAttention,
   getAppointment,
+  getClinicClock,
   getInvoice,
   getInvoicesForPatient,
   getLabResultsForPatient,
@@ -33,7 +36,10 @@ import {
   priceForReason,
   providerAgenda,
   providerNameTakenInOrg,
+  listWeeklyScheduleRules,
   recordPatientMessage,
+  regenerateProviderSlots,
+  replaceWeeklyScheduleRules,
   refundInvoice as refundInvoiceInDb,
   replacePatientNotice,
   resolvePatientNotice,
@@ -41,6 +47,7 @@ import {
   searchPatients,
   setAppointmentPrice,
   setAppointmentStatus,
+  setClinicClock,
   setProviderFee,
   startAttention,
 } from "@/lib/db/repo";
@@ -50,12 +57,20 @@ import { buildPatientBriefing } from "@/lib/domain/briefing";
 import {
   bookAppointment,
   cancelAppointment as cancelAppointmentSvc,
+  closeAppointment as closeAppointmentSvc,
   refreshWaitingNotices,
   rescheduleAppointment as rescheduleAppointmentSvc,
 } from "@/lib/domain/scheduling";
 import { resolveOrCreatePatient } from "@/lib/domain/patients";
+import {
+  addStock as addStockLot,
+  findStockItems,
+  removeStock as removeStockFefo,
+  stockOverview,
+} from "@/lib/domain/stock";
 import { postText as postSlackText } from "@/lib/slack/client";
-import { DEMO_TODAY, DEMO_TOMORROW } from "@/lib/domain/clock";
+import { DEMO_TODAY, DEMO_TOMORROW, isStaleStart, shiftIso } from "@/lib/domain/clock";
+import { sendPushToPatient } from "@/lib/notify/push";
 import type { Actor, OrgRef, Role } from "@/lib/domain/types";
 import { requestHuman } from "./request-human";
 
@@ -118,7 +133,7 @@ function resolvePatientOrg(ctx: ToolCtx, ref?: string): OrgRef | { error: string
 
 async function listOrganizationsStep() {
   "use step";
-  const orgs = await listOrganizations();
+  const orgs = (await listOrganizations()).filter((o) => o.patientBooking === "open");
   return {
     organizations: orgs.map((o) => ({ id: o.id, name: o.name, address: o.address })),
     note: "Para atenderte en uno nuevo, usá joinOrganization con el nombre.",
@@ -144,6 +159,12 @@ async function joinOrganizationStep({ organization }: { organization: string }, 
   }
   if (await patientInOrg(actor.patientId, org.id)) {
     return { ok: true, message: `Ya estabas registrado en ${org.name}.` };
+  }
+  if (org.patientBooking !== "open") {
+    return {
+      ok: false,
+      error: `${org.name} da de alta a sus pacientes por recepción. Comunicate con ellos para registrarte.`,
+    };
   }
   await joinPatientOrg(actor.patientId, org.id);
   return { ok: true, organizationId: org.id, message: `Listo, ahora también te atendés en ${org.name}.` };
@@ -400,11 +421,18 @@ async function availableSlotsStep(
     const r = resolvePatientOrg(ctx, organization);
     if ("error" in r) return { ok: false, error: r.error };
     orgId = r.id;
+    if (!(await patientCanBook(orgId))) return { ok: false, error: PATIENT_BOOKING_OFF_MESSAGE };
   } else orgId = staffOrgId(ctx);
   if (!orgId) return { ok: false, error: "Sin organización." };
 
-  const [slotsAll, org] = await Promise.all([listOpenSlots(orgId, { date, providerId }), getOrganization(orgId)]);
-  const slots = slotsAll.slice(0, 20);
+  const [slotsAllRaw, org] = await Promise.all([listOpenSlots(orgId, { date, providerId }), getOrganization(orgId)]);
+  const slotsAll: typeof slotsAllRaw = [];
+  for (const sl of slotsAllRaw) {
+    if (actor?.role === "paciente" && !(await patientCanBook(orgId, sl.providerId))) continue;
+    slotsAll.push(sl);
+    if (slotsAll.length >= 20) break;
+  }
+  const slots = slotsAll;
   const slotViews = await Promise.all(
     slots.map(async (s) => {
       const provider = await getProvider(s.providerId);
@@ -498,7 +526,8 @@ async function scheduleAppointmentStep(
     slotId,
     reason,
     organization,
-  }: { patientId: string; slotId: string; reason: string; organization?: string },
+    itemId,
+  }: { patientId: string; slotId: string; reason: string; organization?: string; itemId?: string },
   ctx: ToolCtx,
 ) {
   "use step";
@@ -510,6 +539,16 @@ async function scheduleAppointmentStep(
     orgId = r.id;
   } else orgId = staffOrgId(ctx);
   if (!orgId) return { ok: false, error: "Sin organización." };
+  const slot = await getSlot(slotId);
+  if (!slot || (await getProvider(slot.providerId))?.organizationId !== orgId) {
+    return { ok: false, error: `El horario ${slotId} no existe en ese consultorio.` };
+  }
+  const forPatient = actor?.role === "paciente";
+  if (forPatient && !(await patientCanBook(orgId, slot.providerId))) {
+    return { ok: false, error: PATIENT_BOOKING_OFF_MESSAGE };
+  }
+  const resolved = await resolveBookingItem({ orgId, providerId: slot.providerId, itemId, reason, forPatient });
+  if (!resolved.ok) return resolved;
 
   const pid = scopePatientId(ctx, patientId);
   if (!(await getPatient(pid))) return { ok: false, error: `Paciente ${pid} no existe.` };
@@ -517,7 +556,13 @@ async function scheduleAppointmentStep(
     if (actor?.role === "paciente") await joinPatientOrg(pid, orgId);
     else return { ok: false, error: "Ese paciente no está registrado en este consultorio." };
   }
-  const res = await bookAppointment({ organizationId: orgId, patientId: pid, slotId, reason });
+  const res = await bookAppointment({
+    organizationId: orgId,
+    patientId: pid,
+    slotId,
+    reason,
+    itemId: resolved.item?.id,
+  });
   if (!res.ok) return res;
   const [org, provider] = await Promise.all([getOrganization(orgId), getProvider(res.appointment.providerId)]);
   return {
@@ -652,6 +697,158 @@ async function listPricesStep({ provider }: { provider?: string }, ctx: ToolCtx)
   };
 }
 
+// ---------------------------------------------------------------------------
+// Stock de insumos (la lógica y los permisos viven en domain/stock.ts)
+// ---------------------------------------------------------------------------
+
+async function checkStockStep({ query }: { query?: string }, ctx: ToolCtx) {
+  "use step";
+  const actor = actorOf(ctx);
+  if (!actor) return { ok: false, error: "Sin sesión." };
+  if (query?.trim()) {
+    const r = await findStockItems(actor, query);
+    if (!r.ok) return { ok: false, error: r.error };
+    return {
+      ok: true,
+      productos: r.matches.map((i) => ({
+        itemId: i.id,
+        nombre: i.name,
+        disponible: i.available,
+        minimo: i.minQuantity,
+        bajo: i.low,
+        proximoVencimiento: i.lots.find((l) => l.expiresOn && !l.expired)?.expiresOn ?? null,
+      })),
+    };
+  }
+  const r = await stockOverview(actor);
+  if (!r.ok) return { ok: false, error: r.error };
+  const o = r.overview;
+  return {
+    ok: true,
+    stockBajo: o.low.map((i) => ({ itemId: i.id, nombre: i.name, disponible: i.available, minimo: i.minQuantity })),
+    porVencer: o.expiringSoon.map((l) => ({ nombre: l.item, cantidad: l.quantity, vence: l.expiresOn })),
+    vencidos: o.expired.map((l) => ({ nombre: l.item, cantidad: l.quantity, vencio: l.expiresOn })),
+  };
+}
+
+async function addStockStep(
+  v: { itemId: string; quantity: number; expiresOn?: string; lotCode?: string },
+  ctx: ToolCtx,
+) {
+  "use step";
+  const actor = actorOf(ctx);
+  if (!actor) return { ok: false, error: "Sin sesión." };
+  const r = await addStockLot(actor, v, "agent");
+  return r.ok ? { ok: true, producto: r.item, disponible: r.available } : { ok: false, error: r.error };
+}
+
+async function removeStockStep(
+  v: { itemId: string; quantity: number; reason?: "uso" | "perdida" | "ajuste"; note?: string; appointmentId?: string },
+  ctx: ToolCtx,
+) {
+  "use step";
+  const actor = actorOf(ctx);
+  if (!actor) return { ok: false, error: "Sin sesión." };
+  const r = await removeStockFefo(actor, v, "agent");
+  return r.ok
+    ? { ok: true, producto: r.item, descontado: r.taken, faltante: r.shortfall, disponible: r.available, stockBajo: r.low }
+    : { ok: false, error: r.error };
+}
+
+// ---------------------------------------------------------------------------
+// Horario de trabajo (abrir / modificar la agenda de un profesional)
+// ---------------------------------------------------------------------------
+
+const WEEKDAY_NUM = { domingo: 0, lunes: 1, martes: 2, miercoles: 3, jueves: 4, viernes: 5, sabado: 6 } as const;
+const WEEKDAY_NAME = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+const WEEKDAY_ENUM = z.enum(["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]);
+
+const describeRules = (rules: { weekday: number; startTime: string; endTime: string }[]) =>
+  [...rules]
+    .sort((a, b) => ((a.weekday + 6) % 7) - ((b.weekday + 6) % 7) || a.startTime.localeCompare(b.startTime))
+    .map((r) => `${WEEKDAY_NAME[r.weekday]} ${r.startTime}–${r.endTime}`);
+
+/** Solo el propio profesional o secretaría/admin del consultorio (mismo gate que el endpoint REST). */
+function canEditScheduleOf(ctx: ToolCtx, provider: { id: string; organizationId: string }): boolean {
+  const actor = actorOf(ctx);
+  if (!actor?.activeOrg || provider.organizationId !== actor.activeOrg.id) return false;
+  return (actor.role === "medico" && actor.activeOrg.providerId === provider.id) || Boolean(actor.activeOrg.canAdmin);
+}
+
+async function getProviderScheduleStep({ provider }: { provider?: string }, ctx: ToolCtx) {
+  "use step";
+  const pid = await resolveProviderId(ctx, provider);
+  if (typeof pid !== "string") return { ok: false, error: pid.error };
+  const p = await getProvider(pid);
+  if (!p || p.organizationId !== staffOrgId(ctx)) return { ok: false, error: "Ese profesional es de otro consultorio." };
+  const rules = await listWeeklyScheduleRules(pid);
+  return {
+    ok: true,
+    professional: p.name,
+    configurado: rules.length > 0,
+    horario: describeRules(rules),
+    message: rules.length ? undefined : `${p.name} todavía no tiene horario de trabajo: no tiene turnos para ofrecer.`,
+  };
+}
+
+async function setProviderScheduleStep(
+  {
+    provider,
+    windows,
+    mode,
+  }: {
+    provider?: string;
+    windows: { days: z.infer<typeof WEEKDAY_ENUM>[]; startTime: string; endTime: string }[];
+    mode?: "agregar" | "reemplazar";
+  },
+  ctx: ToolCtx,
+) {
+  "use step";
+  const pid = await resolveProviderId(ctx, provider);
+  if (typeof pid !== "string") return { ok: false, error: pid.error };
+  const p = await getProvider(pid);
+  if (!p) return { ok: false, error: "Profesional no encontrado." };
+  if (!canEditScheduleOf(ctx, p)) {
+    return { ok: false, error: "Solo el propio profesional o la secretaría administrativa pueden cambiar este horario." };
+  }
+  if (!Array.isArray(windows) || windows.length === 0) return { ok: false, error: "Indicá días y horario (ej. lunes a viernes de 9 a 13)." };
+
+  const wanted: { weekday: number; startTime: string; endTime: string }[] = [];
+  for (const w of windows) {
+    for (const d of w.days ?? []) wanted.push({ weekday: WEEKDAY_NUM[d], startTime: w.startTime, endTime: w.endTime });
+  }
+  if (wanted.length === 0) return { ok: false, error: "Faltan los días de la semana." };
+
+  const current = await listWeeklyScheduleRules(pid);
+  const merged = mode === "reemplazar" ? wanted : [...current, ...wanted];
+  // Franjas idénticas repetidas no son un conflicto: se quedan una sola vez.
+  const seen = new Set<string>();
+  const finalRules = merged
+    .map((r) => ({ weekday: r.weekday, startTime: r.startTime, endTime: r.endTime }))
+    .filter((r) => {
+      const k = `${r.weekday}|${r.startTime}|${r.endTime}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+
+  try {
+    const saved = await replaceWeeklyScheduleRules(pid, p.organizationId, finalRules);
+    const { conflicts } = await regenerateProviderSlots(pid, p.organizationId);
+    return {
+      ok: true,
+      professional: p.name,
+      horario: describeRules(saved),
+      turnosFueraDeHorario: conflicts,
+      message: `Agenda de ${p.name} actualizada: ya tiene turnos disponibles${
+        conflicts ? `. Ojo: ${conflicts} turno(s) ya tomado(s) quedan fuera del nuevo horario (no se tocaron).` : "."
+      }`,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "No se pudo guardar el horario." };
+  }
+}
+
 async function setConsultationFeeStep({ provider, amount }: { provider?: string; amount: number }, ctx: ToolCtx) {
   "use step";
   const pid = await resolveProviderId(ctx, provider);
@@ -674,6 +871,18 @@ async function addPriceItemStep(
   const p = await getProvider(pid);
   const item = await addProviderPrice(p!.organizationId, pid, label, amount);
   return { ok: true, professional: p!.name, added: item };
+}
+
+async function markNoShowStep({ appointmentId }: { appointmentId: string }, ctx: ToolCtx) {
+  "use step";
+  const apt = await getAppointment(appointmentId);
+  if (!apt) return { ok: false, error: `El turno ${appointmentId} no existe.` };
+  if (staffOrgId(ctx) !== apt.organizationId) return { ok: false, error: "Ese turno es de otro consultorio." };
+  if (actorOf(ctx)?.role === "medico" && staffProviderId(ctx) && apt.providerId !== staffProviderId(ctx)) {
+    return { ok: false, error: "Ese turno no es de tu agenda." };
+  }
+  const r = await closeAppointmentSvc(appointmentId, "no-show");
+  return r.ok ? { ok: true, appointmentId, status: "no-show" } : { ok: false, error: r.error };
 }
 
 async function markAttendedStep({ appointmentId }: { appointmentId: string }, ctx: ToolCtx) {
@@ -801,9 +1010,18 @@ async function warnDelayStep(
   }
   const extra = Math.max(5, Math.round(extraMinutes ?? 15));
   const agenda = await providerAgenda(providerId, DEMO_TODAY);
-  const waiting = [...(agenda.next ? [agenda.next] : []), ...agenda.upcoming];
+  const pending = [...(agenda.next ? [agenda.next] : []), ...agenda.upcoming];
+  // Turnos cuyo horario ya pasó y siguen "programados": nadie los cerró, no tiene sentido avisarles.
+  const waiting = pending.filter((e) => !isStaleStart(`${DEMO_TODAY}T${e.scheduled}:00`));
   if (waiting.length === 0) {
-    return { ok: true, message: "No hay pacientes esperando a los que avisar.", avisosEnviados: [] };
+    return {
+      ok: true,
+      message:
+        pending.length > 0
+          ? `No hay pacientes esperando a los que avisar: ${pending.length} turno(s) de hoy ya pasaron de hora sin cerrarse (marcalos como atendidos o ausentes).`
+          : "No hay pacientes esperando a los que avisar.",
+      avisosEnviados: [],
+    };
   }
   const because = reason?.trim() ? ` (${reason.trim()})` : "";
   const out: { patient: string; message: string }[] = [];
@@ -814,8 +1032,22 @@ async function warnDelayStep(
       `podría correrse ~${extra} min (estimado ~${est}). Te confirmamos apenas se libere; ` +
       `si preferís, podés venir más tarde.`;
     await replacePatientNotice(orgId, e.appointmentId, e.patientId, DEMO_TODAY, msg);
+    // Push al celular del paciente (si tiene los avisos activados).
+    await sendPushToPatient(e.patientId, {
+      title: `Demora de ~${extra} min`,
+      body: `Tu turno de las ${e.scheduled} se estima ahora ~${est}.${because ? ` ${because.trim()}` : ""}`,
+      url: "/",
+      tag: `aviso-${e.appointmentId}`,
+    });
     out.push({ patient: e.patientName, message: msg });
   }
+  // La agenda queda corrida: la hora estimada de cada paciente que espera refleja la demora anunciada.
+  // Se parte de lo que ocurra DESPUÉS: el reloj de la agenda o, si está atrás (p. ej. quedó de una consulta
+  // anterior), la hora programada del primero que espera. Si no, la demora se sumaría lejos de su turno
+  // y el paciente vería su hora sin cambios.
+  const clockNow = await getClinicClock(providerId, DEMO_TODAY);
+  const firstStart = `${DEMO_TODAY}T${waiting[0].scheduled}:00`;
+  await setClinicClock(providerId, DEMO_TODAY, shiftIso(clockNow > firstStart ? clockNow : firstStart, extra));
   return { ok: true, extraMinutes: extra, avisosEnviados: out };
 }
 
@@ -1089,6 +1321,7 @@ export const secretaryTools = {
       slotId: z.string(),
       reason: z.string(),
       organization: z.string().optional(),
+      itemId: z.string().optional().describe("Id de la práctica del catálogo (listPrices), si el paciente eligió una."),
     }),
     execute: scheduleAppointmentStep,
   },
@@ -1139,6 +1372,64 @@ export const secretaryTools = {
     execute: listPricesStep,
   },
 
+  checkStock: {
+    description:
+      "Consulta el stock de insumos de ESTE consultorio. Con `query` busca un producto por nombre (devuelve itemId y disponible); sin `query` resume lo que está bajo el mínimo, por vencer y vencido. Cualquier staff.",
+    inputSchema: z.object({ query: z.string().optional() }),
+    execute: checkStockStep,
+  },
+
+  addStock: {
+    description:
+      "Ingresa un lote de un producto existente (buscá el itemId con checkStock). `expiresOn` en DD/MM/AAAA o MM/AAAA; vacío = no vence. Solo roles habilitados por el admin; confirmá cantidad y producto con la persona antes de cargar.",
+    inputSchema: z.object({
+      itemId: z.string(),
+      quantity: z.number().int().positive(),
+      expiresOn: z.string().optional(),
+      lotCode: z.string().optional(),
+    }),
+    execute: addStockStep,
+  },
+
+  removeStock: {
+    description:
+      "Descuenta stock por uso, pérdida o ajuste (primero vence, primero sale; nunca de un lote vencido). Si no alcanza, descuenta lo que hay e informa el faltante. Solo roles habilitados por el admin.",
+    inputSchema: z.object({
+      itemId: z.string(),
+      quantity: z.number().int().positive(),
+      reason: z.enum(["uso", "perdida", "ajuste"]).optional(),
+      note: z.string().optional(),
+      appointmentId: z.string().optional(),
+    }),
+    execute: removeStockStep,
+  },
+
+  getProviderSchedule: {
+    description:
+      "Horario de trabajo semanal de un profesional de ESTE consultorio (qué días y franjas atiende). Si no tiene horario configurado, no tiene turnos para ofrecer. Recepción (indicando quién) o el propio profesional.",
+    inputSchema: z.object({ provider: z.string().optional() }),
+    execute: getProviderScheduleStep,
+  },
+
+  setProviderSchedule: {
+    description:
+      "ABRE o modifica la agenda de un profesional de ESTE consultorio: define los días y franjas en que atiende y genera sus turnos disponibles (el horario vale para siempre hasta que se cambie). Ej: lunes a viernes de 9:00 a 13:00 y martes y jueves de 15:00 a 18:00 → windows=[{days:[lunes..viernes],startTime:'09:00',endTime:'13:00'},{days:[martes,jueves],startTime:'15:00',endTime:'18:00'}]. `mode`: 'agregar' (default, suma a lo que ya tiene) o 'reemplazar' (pisa todo el horario — úsalo solo si piden cambiarlo por completo; antes mostrale el horario actual con getProviderSchedule). Turnos de 30 min. Solo el propio profesional o la secretaría administrativa. Sin aprobación.",
+    inputSchema: z.object({
+      provider: z.string().optional().describe("Nombre o especialidad del profesional (el médico no lo necesita: es el suyo)"),
+      windows: z
+        .array(
+          z.object({
+            days: z.array(WEEKDAY_ENUM).describe("Días de la semana (sin tildes)"),
+            startTime: z.string().describe("HH:MM 24 h, ej. '09:00'"),
+            endTime: z.string().describe("HH:MM 24 h, ej. '13:00'"),
+          }),
+        )
+        .min(1),
+      mode: z.enum(["agregar", "reemplazar"]).optional(),
+    }),
+    execute: setProviderScheduleStep,
+  },
+
   setConsultationFee: {
     description:
       "Define el precio de la consulta estándar de un profesional de ESTE consultorio. Recepción (indicando quién) o el propio profesional. Sin aprobación.",
@@ -1158,6 +1449,13 @@ export const secretaryTools = {
       "Marca un turno como atendido (status 'completed') → suma a la recaudación del día. Recepción, o el profesional dueño del turno.",
     inputSchema: z.object({ appointmentId: z.string() }),
     execute: markAttendedStep,
+  },
+
+  markNoShow: {
+    description:
+      "Marca un turno como AUSENTE (el paciente no vino): deja de contar como pendiente y de demorar la agenda, y NO suma a la recaudación. Recepción, o el profesional dueño del turno. (Si nadie lo cierra, el sistema lo marca ausente solo 1 h después de su hora.)",
+    inputSchema: z.object({ appointmentId: z.string() }),
+    execute: markNoShowStep,
   },
 
   getDailyReport: {
@@ -1263,20 +1561,32 @@ export const secretaryTools = {
 
   askHumanInput: {
     description:
-      "Pausa el flujo y pide ACLARACIÓN a una persona (identidad ambigua, dato faltante, intención poco clara). Devuelve { answer, respondedBy, timedOut }.",
+      "Pausa el flujo y pide ACLARACIÓN a una persona (identidad ambigua, dato faltante, intención poco clara). Si la respuesta es elegir entre alternativas conocidas (p. ej. varios pacientes de findPatient), pasalas en `options`: la persona elige con un botón y `answer` vuelve con el `label` elegido. Devuelve { answer, respondedBy, timedOut }.",
     inputSchema: z.object({
       question: z.string(),
       context: z.string(),
       patientName: z.string().optional(),
+      options: z
+        .array(z.object({ label: z.string(), detail: z.string().optional() }))
+        .max(6)
+        .optional()
+        .describe("Alternativas para elegir con un botón. label = lo que vuelve como respuesta; detail = dato que ayuda a distinguir (DNI, turno)."),
     }),
-    execute: async (input: { question: string; context: string; patientName?: string }, ctx: ToolCtx) => {
+    execute: async (
+      input: { question: string; context: string; patientName?: string; options?: { label: string; detail?: string }[] },
+      ctx: ToolCtx,
+    ) => {
       const orgId = staffOrgId(ctx) ?? actorOf(ctx)?.orgs[0]?.id ?? "";
       const res = await requestHuman({
         token: ctx?.toolCallId ?? `input_${Date.now()}`,
         organizationId: orgId,
         kind: "input",
         action: "Aclaración",
-        summary: `${input.question}\n\n_Contexto:_ ${input.context}`,
+        summary: `${input.question}\n\n_Contexto:_ ${input.context}${
+          input.options?.length
+            ? `\n\nOpciones: ${input.options.map((o) => (o.detail ? `${o.label} (${o.detail})` : o.label)).join(" · ")}`
+            : ""
+        }`,
         question: input.question,
         patientName: input.patientName,
         requestedBy: actorOf(ctx)?.name,
@@ -1313,13 +1623,19 @@ export const TOOLS_BY_ROLE: Record<Role, (keyof typeof secretaryTools)[]> = {
     "cancelAppointment",
     "rescheduleAppointment",
     "markAttended",
+    "markNoShow",
     "createPrescriptionRenewal",
     "sendPatientMessage",
     "refundInvoice",
     "listPrices",
+    "getProviderSchedule",
+    "setProviderSchedule",
     "setConsultationFee",
     "addPriceItem",
     "getDailyReport",
+    "checkStock",
+    "addStock",
+    "removeStock",
   ],
   recepcion: [
     ...COMMON,
@@ -1332,13 +1648,19 @@ export const TOOLS_BY_ROLE: Record<Role, (keyof typeof secretaryTools)[]> = {
     "cancelAppointment",
     "rescheduleAppointment",
     "markAttended",
+    "markNoShow",
     "createPrescriptionRenewal",
     "sendPatientMessage",
     "refundInvoice",
     "listPrices",
+    "getProviderSchedule",
+    "setProviderSchedule",
     "setConsultationFee",
     "addPriceItem",
     "getDailyReport",
+    "checkStock",
+    "addStock",
+    "removeStock",
     "closeDay",
   ],
   paciente: [

@@ -1,11 +1,16 @@
 import { actorFromRequest } from "@/lib/auth/actor";
 import {
-  getPatient,
-  getProvider,
+  dayCounts,
+  getPatientNames,
+  getProviderNames,
+  providerSettingsMap,
   listAppointments,
+  closeStaleAppointments,
   listOpenSlots,
   listProviders,
+  providerAgenda,
 } from "@/lib/db/repo";
+import { DEMO_TODAY } from "@/lib/domain/clock";
 import { manageFlags } from "@/lib/domain/appointment-view";
 import type { Actor } from "@/lib/domain/types";
 
@@ -44,6 +49,7 @@ export async function GET(req: Request) {
   const orgId = actor.activeOrg?.id;
   if (!orgId) return Response.json({ error: "Sin organización activa." }, { status: 400 });
 
+  await closeStaleAppointments();
   const url = new URL(req.url);
   const providerId = await scopeProvider(actor, url.searchParams.get("providerId"));
   if (providerId && typeof providerId === "object") {
@@ -56,31 +62,49 @@ export async function GET(req: Request) {
       listAppointments(orgId, { providerId, date }),
       listOpenSlots(orgId, { providerId, date }),
     ]);
+    // Hoy: hora estimada y demora de cada turno pendiente (la agenda corrida por una demora).
+    const agendas = new Map<string, Awaited<ReturnType<typeof providerAgenda>>>();
+    if (date === DEMO_TODAY) {
+      const list = await Promise.all(
+        [...new Set(apptRows.map((a) => a.providerId))].map(async (pid) => [pid, await providerAgenda(pid, date)] as const),
+      );
+      for (const [pid, ag] of list) agendas.set(pid, ag);
+    }
+    // Nombres y ajustes en bloque (una consulta por tipo, no por turno).
+    const [patients, provNames, settings] = await Promise.all([
+      getPatientNames(apptRows.map((a) => a.patientId)),
+      getProviderNames([...apptRows.map((a) => a.providerId), ...slotRows.map((s) => s.providerId)]),
+      providerSettingsMap(apptRows.map((a) => a.providerId)),
+    ]);
     const appts = await Promise.all(
       apptRows.map(async (a) => {
-        const [patient, provider] = await Promise.all([getPatient(a.patientId), getProvider(a.providerId)]);
+        const patient = patients.get(a.patientId);
+        const provider = { name: provNames.get(a.providerId) };
+        const ag = agendas.get(a.providerId);
+        const live = ag && [ag.inAttention, ag.next, ...ag.upcoming].find((e) => e?.appointmentId === a.id);
         return {
+          estimated: live && a.status === "scheduled" ? live.estimated : null,
+          delayMinutes: live && a.status === "scheduled" ? live.delayMinutes : 0,
           id: a.id,
           time: a.start.slice(11, 16),
           startIso: a.start,
+          startedAt: a.startedAt ?? null,
           patientName: patient?.fullName ?? a.patientId,
           reason: a.reason,
           status: a.status,
           providerId: a.providerId,
           providerName: provider?.name ?? a.providerId,
-          manage: await manageFlags(actor, a),
+          manage: await manageFlags(actor, a, settings.get(a.providerId)),
         };
       }),
     );
-    const freeSlots = await Promise.all(
-      slotRows.map(async (s) => ({
-        slotId: s.id,
-        time: s.start.slice(11, 16),
-        startIso: s.start,
-        providerId: s.providerId,
-        providerName: (await getProvider(s.providerId))?.name ?? s.providerId,
-      })),
-    );
+    const freeSlots = slotRows.map((s) => ({
+      slotId: s.id,
+      time: s.start.slice(11, 16),
+      startIso: s.start,
+      providerId: s.providerId,
+      providerName: provNames.get(s.providerId) ?? s.providerId,
+    }));
     return Response.json({ date, appointments: appts, freeSlots });
   }
 
@@ -89,15 +113,9 @@ export async function GET(req: Request) {
   if (!from || !to) {
     return Response.json({ error: "Indicá 'date', o 'from' y 'to'." }, { status: 400 });
   }
-  const days = await Promise.all(
-    eachDay(from, to).map(async (d) => {
-      const [appts, free] = await Promise.all([
-        listAppointments(orgId, { providerId, date: d }),
-        listOpenSlots(orgId, { providerId, date: d }),
-      ]);
-      return { date: d, appts: appts.length, free: free.length };
-    }),
-  );
+  // Dos consultas agrupadas para todo el rango (antes: dos —más el armado de horarios— por cada día).
+  const counts = await dayCounts(orgId, { providerId, from, to });
+  const days = eachDay(from, to).map((d) => ({ date: d, appts: counts.get(d)?.appts ?? 0, free: counts.get(d)?.free ?? 0 }));
   const providers =
     actor.role === "recepcion"
       ? (await listProviders(orgId)).map((p) => ({ id: p.id, name: p.name, specialty: p.specialty }))

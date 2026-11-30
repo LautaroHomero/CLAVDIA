@@ -1,24 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SPECIALTIES } from "@/lib/domain/specialties";
 import { localToday } from "@/app/system-shared";
+import { ThemeToggle, Wordmark } from "@/app/ui";
+import { IntroBrand } from "@/app/brand-intro";
 
-type Screen = "login" | "signup" | "new-org" | "reset";
+type Screen = "login" | "choose" | "signup" | "new-org" | "reset";
 type OrgOpt = { id: string; name: string; address?: string; city?: string };
 type FounderRole = "recepcion" | "medico";
 const OTHER_SPECIALTY = "__other__";
 
 const FIELD =
-  "w-full rounded-md border border-hairline bg-surface px-3.5 py-2.5 text-[16px] text-ink placeholder:text-muted/70 transition-colors focus:border-ink focus:outline-none";
+  "w-full rounded-md border border-neutral-800 bg-surface px-3.5 py-2.5 text-[15px] text-fg placeholder:text-neutral-600 transition-colors focus:border-accent-700 focus:outline-none light:rounded-full light:border-transparent light:bg-neutral-900 light:focus:border-accent";
 const PRIMARY =
-  "w-full rounded-md bg-ink px-4 py-2.5 text-[16px] font-semibold text-white transition-colors hover:bg-ink-hover disabled:opacity-40";
+  "group w-full rounded-md border border-accent bg-accent px-4 py-2.5 text-[15px] font-medium text-bg transition-[opacity,transform] hover:opacity-85 active:translate-y-px disabled:opacity-40 light:rounded-full";
 const GHOST =
-  "w-full rounded-md border border-hairline px-4 py-2.5 text-[15px] font-semibold text-ink transition-colors hover:border-ink disabled:opacity-40";
-const CARD = "rounded-xl border border-hairline bg-surface p-5 shadow-card";
+  "w-full rounded-md border border-neutral-800 px-4 py-2.5 text-[15px] text-neutral-300 transition-[color,background-color,border-color,transform] hover:border-accent-700 hover:bg-accent-900 active:translate-y-px disabled:opacity-40 light:rounded-full light:border-transparent light:bg-neutral-900 light:hover:border-transparent! light:hover:bg-accent-800!";
 const LINK =
-  "text-[13px] font-medium text-muted underline decoration-hairline-strong underline-offset-4 hover:text-ink";
+  "inline-flex min-h-11 items-center text-[13px] font-medium text-muted underline decoration-hairline-strong underline-offset-4 hover:text-ink";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -38,29 +39,54 @@ export default function LoginPage() {
   };
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-[460px] flex-col justify-center gap-6 px-6 py-10">
-      <header className="space-y-1.5">
-        <h1 className="text-[18px] font-semibold tracking-tight text-ink">CLAVDIA · Secretario médico</h1>
-        <p className="text-[14px] text-muted">Plataforma multi-consultorio.</p>
-      </header>
-
-      {screen === "login" && (
-        <div className="space-y-4">
-          <div className={CARD}>
-            <EmailLogin onDone={go} />
-          </div>
-          <div className="flex flex-col items-start gap-2">
-            <button onClick={() => setScreen("reset")} className={LINK}>
-              Olvidé mi PIN
-            </button>
-            <button onClick={() => setScreen("new-org")} className={LINK}>
-              Registrar un consultorio nuevo
-            </button>
-            <button onClick={() => setScreen("signup")} className={LINK}>
-              Soy paciente y no tengo cuenta
-            </button>
-          </div>
+    <main className="flex min-h-screen flex-col lg:flex-row">
+      <h1 className="sr-only">Klavdia — Iniciar sesión</h1>
+      <section className="flex min-h-[36vh] flex-col justify-between bg-header px-8 pb-10 pt-8 lg:min-h-screen lg:flex-1 lg:border-r lg:border-neutral-800 lg:px-12 lg:pb-14">
+        <Wordmark size={17} />
+        <div className="flex flex-col gap-8">
+          <IntroBrand size="clamp(48px, 6vw, 96px)" />
+          <p className="max-w-[460px] font-display text-[22px] font-medium leading-tight tracking-[-.01em] [text-wrap:balance] lg:text-[28px]">
+            La agenda de tu consultorio, siempre al día.
+          </p>
         </div>
+      </section>
+
+      <section className="relative flex flex-1 items-center justify-center px-6 py-12">
+        <div className="absolute right-6 top-5">
+          <ThemeToggle compact />
+        </div>
+        <div className="w-full max-w-[360px] space-y-6">
+      {screen === "login" && (
+        <>
+          <div>
+            <h2 className="font-display text-[26px] font-medium tracking-[-.01em]">Ingresar</h2>
+            <p className="mt-1.5 text-[14px] text-neutral-400">Con tu DNI y tu PIN.</p>
+          </div>
+          <EmailLogin onDone={go} onForgot={() => setScreen("reset")} />
+          <p className="text-[13px] text-muted">
+            ¿Primera vez?{" "}
+            <button onClick={() => setScreen("choose")} className={LINK}>
+              Creá tu cuenta
+            </button>
+          </p>
+        </>
+      )}
+
+      {screen === "choose" && (
+        <Framed onBack={() => setScreen("login")}>
+          <div className="space-y-3">
+            <div className="pb-1">
+              <h2 className="font-display text-[26px] font-medium tracking-[-.01em]">¿Cómo vas a usar Klavdia?</h2>
+              <p className="mt-1.5 text-[14px] text-neutral-400">Elegí una opción para crear tu cuenta.</p>
+            </div>
+            <button onClick={() => setScreen("signup")} className={`${GHOST} flex h-14 items-center justify-between px-[18px] text-left`}>
+              Soy paciente <span aria-hidden>→</span>
+            </button>
+            <button onClick={() => setScreen("new-org")} className={`${GHOST} flex h-14 items-center justify-between px-[18px] text-left`}>
+              Tengo un consultorio <span aria-hidden>→</span>
+            </button>
+          </div>
+        </Framed>
       )}
 
       {screen === "signup" && (
@@ -80,6 +106,8 @@ export default function LoginPage() {
           <NewOrgWizard onDone={go} />
         </Framed>
       )}
+        </div>
+      </section>
     </main>
   );
 }
@@ -90,34 +118,95 @@ function Framed({ children, onBack }: { children: React.ReactNode; onBack: () =>
       <button onClick={onBack} className="text-[13px] font-medium text-muted hover:text-ink">
         ← volver
       </button>
-      <div className={CARD}>{children}</div>
+      <div>{children}</div>
     </div>
   );
 }
 
 function Err({ msg }: { msg: string }) {
-  return msg ? <p className="text-[13px] text-[#c0392b]">{msg}</p> : null;
+  return msg ? (
+    <p role="alert" className="text-[13px] text-neutral-200">
+      {msg}
+    </p>
+  ) : null;
+}
+
+/** PIN en 4 casillas: avanza solo, soporta pegar y borrar, y avisa al completar el cuarto dígito. */
+function PinBoxes({
+  value,
+  onChange,
+  onComplete,
+  disabled,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onComplete?: (pin: string) => void;
+  disabled?: boolean;
+}) {
+  const refs = useRef<(HTMLInputElement | null)[]>([]);
+  const digits = Array.from({ length: 4 }, (_, i) => value[i] ?? "");
+
+  function set(next: string, focusAt: number) {
+    onChange(next);
+    refs.current[Math.min(focusAt, 3)]?.focus();
+    if (next.length === 4) onComplete?.(next);
+  }
+
+  return (
+    <div className="grid grid-cols-4 gap-2.5">
+      {digits.map((d, i) => (
+        <input
+          key={i}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          value={d}
+          disabled={disabled}
+          inputMode="numeric"
+          autoComplete="off"
+          aria-label={`Dígito ${i + 1} del PIN`}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => {
+            const typed = e.target.value.replace(/\D/g, "");
+            if (!typed) return;
+            const next = (value.slice(0, i) + typed).slice(0, 4);
+            set(next, next.length);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Backspace") {
+              e.preventDefault();
+              if (d) set(value.slice(0, i) + value.slice(i + 1), i);
+              else if (i > 0) set(value.slice(0, i - 1) + value.slice(i), i - 1);
+            }
+            if (e.key === "ArrowLeft" && i > 0) refs.current[i - 1]?.focus();
+            if (e.key === "ArrowRight" && i < 3) refs.current[i + 1]?.focus();
+          }}
+          className="h-14 w-full rounded-md border border-neutral-800 bg-transparent text-center text-[22px] text-fg transition-colors focus:border-fg focus:outline-none"
+        />
+      ))}
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------------------
 // Login — email + PIN, with the multi-org picker
 // ---------------------------------------------------------------------------
 
-function EmailLogin({ onDone }: { onDone: () => void }) {
+function EmailLogin({ onDone, onForgot }: { onDone: () => void; onForgot: () => void }) {
   const [ident, setIdent] = useState("");
   const [pin, setPin] = useState("");
   const [pending, setPending] = useState<OrgOpt[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function submit(organizationId?: string) {
+  async function submit(organizationId?: string, pinValue = pin) {
     setBusy(true);
     setError("");
     try {
       const r = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ identifier: ident.trim(), pin, organizationId }),
+        body: JSON.stringify({ identifier: ident.trim(), pin: pinValue, organizationId }),
       });
       const d = await r.json();
       if (!r.ok || !d.ok) {
@@ -138,7 +227,7 @@ function EmailLogin({ onDone }: { onDone: () => void }) {
   if (pending) {
     return (
       <div className="space-y-3">
-        <p className="text-[14px] font-semibold text-ink">¿En qué consultorio entrás?</p>
+        <p className="text-[14px] font-medium text-ink">¿En qué consultorio entrás?</p>
         {pending.map((o) => (
           <button
             key={o.id}
@@ -156,25 +245,27 @@ function EmailLogin({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="space-y-3">
-      <label className="block text-[13px] font-semibold text-ink">Email o DNI</label>
+      <label htmlFor="login-ident" className="block text-[13px] font-medium text-ink">
+        Email o DNI
+      </label>
       <input
+        id="login-ident"
+        autoComplete="username"
         autoFocus
         value={ident}
         onChange={(e) => setIdent(e.target.value)}
         placeholder="tu@email.com o tu DNI"
         className={FIELD}
       />
-      <label className="block text-[13px] font-semibold text-ink">PIN</label>
-      <input
-        value={pin}
-        onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-        onKeyDown={(e) => e.key === "Enter" && submit()}
-        inputMode="numeric"
-        placeholder="4 dígitos"
-        className={`${FIELD} text-center text-[20px] tracking-[0.4em]`}
-      />
+      <div className="flex items-baseline justify-between">
+        <label className="block text-[13px] font-medium text-ink">PIN</label>
+        <button type="button" onClick={onForgot} className={LINK}>
+          Me lo olvidé
+        </button>
+      </div>
+      <PinBoxes value={pin} onChange={setPin} onComplete={(v) => ident.trim() && submit(undefined, v)} disabled={busy} />
       <button onClick={() => submit()} disabled={busy || !ident.trim() || pin.length < 4} className={PRIMARY}>
-        Entrar
+        Entrar <span className="inline-block transition-transform group-hover:translate-x-1">→</span>
       </button>
       <Err msg={error} />
     </div>
@@ -188,7 +279,7 @@ function EmailLogin({ onDone }: { onDone: () => void }) {
 function PinReset({ onDone }: { onDone: () => void }) {
   const [phase, setPhase] = useState<"request" | "confirm">("request");
   const [ident, setIdent] = useState("");
-  const [channel, setChannel] = useState<"email" | "sms">("email");
+  const [channel, setChannel] = useState<"email" | "sms" | "whatsapp">("email");
   const [code, setCode] = useState("");
   const [newPin, setNewPin] = useState("");
   const [msg, setMsg] = useState("");
@@ -242,19 +333,25 @@ function PinReset({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="space-y-3">
-      <p className="text-[14px] font-semibold text-ink">Recuperar el PIN</p>
+      <div>
+        <h2 className="font-display text-[26px] font-medium tracking-[-.01em]">{phase === "request" ? "Recuperar el PIN" : "Elegí tu PIN"}</h2>
+        <p className="mt-1.5 text-[14px] text-neutral-400">
+          {phase === "request"
+            ? "Te mandamos un código de un solo uso."
+            : "Escribí el código que te mandamos y elegí tu PIN nuevo."}
+        </p>
+      </div>
       {phase === "request" ? (
         <>
-          <p className="text-[13px] text-muted">
-            Ingresá tu email o DNI. Te mandamos un código de un solo uso por email o SMS al que
-            figura en tu ficha.
+          <p className="text-[13px] leading-normal text-neutral-400">
+            Ingresá tu email o DNI. Te lo mandamos por email, SMS o WhatsApp al que figura en tu ficha.
           </p>
           <div className="flex gap-2">
             <button
               type="button"
               onClick={() => setChannel("email")}
-              className={`flex-1 rounded-md border px-3.5 py-2 text-[14px] font-semibold transition-colors ${
-                channel === "email" ? "border-ink bg-ink text-white" : "border-hairline text-ink hover:border-ink"
+              className={`flex-1 rounded-md border px-3.5 py-2 text-[14px] font-medium transition-colors ${
+                channel === "email" ? "border-fg bg-surface" : "border-neutral-800 text-neutral-300 hover:border-neutral-600"
               }`}
             >
               Email
@@ -262,21 +359,32 @@ function PinReset({ onDone }: { onDone: () => void }) {
             <button
               type="button"
               onClick={() => setChannel("sms")}
-              className={`flex-1 rounded-md border px-3.5 py-2 text-[14px] font-semibold transition-colors ${
-                channel === "sms" ? "border-ink bg-ink text-white" : "border-hairline text-ink hover:border-ink"
+              className={`flex-1 rounded-md border px-3.5 py-2 text-[14px] font-medium transition-colors ${
+                channel === "sms" ? "border-fg bg-surface" : "border-neutral-800 text-neutral-300 hover:border-neutral-600"
               }`}
             >
               SMS
             </button>
+            <button
+              type="button"
+              onClick={() => setChannel("whatsapp")}
+              className={`flex-1 rounded-md border px-3.5 py-2 text-[14px] font-medium transition-colors ${
+                channel === "whatsapp" ? "border-fg bg-surface" : "border-neutral-800 text-neutral-300 hover:border-neutral-600"
+              }`}
+            >
+              WhatsApp
+            </button>
           </div>
-          <input
-            autoFocus
-            value={ident}
-            onChange={(e) => setIdent(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && ident.trim() && request()}
-            placeholder="Email o DNI"
-            className={FIELD}
-          />
+          <label className="block space-y-1.5">
+            <span className="text-[12px] text-neutral-500">Email o DNI</span>
+            <input
+              autoFocus
+              value={ident}
+              onChange={(e) => setIdent(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && ident.trim() && request()}
+              className={FIELD}
+            />
+          </label>
           <button onClick={request} disabled={busy || !ident.trim()} className={PRIMARY}>
             Enviar código
           </button>
@@ -284,27 +392,26 @@ function PinReset({ onDone }: { onDone: () => void }) {
       ) : (
         <>
           {msg && <p className="text-[13px] text-muted">{msg}</p>}
-          <input
-            autoFocus
-            value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-            inputMode="numeric"
-            placeholder="Código de 6 dígitos"
-            className={`${FIELD} text-center text-[18px] tracking-[0.3em]`}
-          />
-          <input
-            value={newPin}
-            onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-            inputMode="numeric"
-            placeholder="PIN nuevo (4 dígitos)"
-            className={`${FIELD} text-center text-[18px] tracking-[0.4em]`}
-          />
+          <label className="block space-y-1.5">
+            <span className="text-[12px] text-neutral-500">Código recibido (6 dígitos)</span>
+            <input
+              autoFocus
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              inputMode="numeric"
+              className={`${FIELD} tracking-[0.3em]`}
+            />
+          </label>
+          <div className="space-y-1.5">
+            <span className="text-[12px] text-neutral-500">Nuevo PIN (4 dígitos)</span>
+            <PinBoxes value={newPin} onChange={(v) => setNewPin(v.replace(/\D/g, "").slice(0, 4))} />
+          </div>
           <button
             onClick={confirm}
             disabled={busy || code.length !== 6 || newPin.length !== 4}
             className={PRIMARY}
           >
-            Cambiar PIN y entrar
+            Guardar PIN y entrar
           </button>
           <button onClick={() => setPhase("request")} className={LINK}>
             Pedir otro código
@@ -336,9 +443,8 @@ function PacienteSignup({ orgs, onDone }: { orgs: OrgOpt[]; onDone: () => void }
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setF({ ...f, [k]: e.target.value });
 
-  useEffect(() => {
-    if (!f.organizationId && orgs[0]) setF((s) => ({ ...s, organizationId: orgs[0].id }));
-  }, [orgs, f.organizationId]);
+  // Si todavía no eligió consultorio, vale el primero de la lista (que puede llegar después del primer render).
+  const organizationId = f.organizationId || orgs[0]?.id || "";
 
   async function submit() {
     setBusy(true);
@@ -347,7 +453,7 @@ function PacienteSignup({ orgs, onDone }: { orgs: OrgOpt[]; onDone: () => void }
       const r = await fetch("/api/patients", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...f, pin: f.pin.replace(/\D/g, "").slice(0, 4) }),
+        body: JSON.stringify({ ...f, organizationId, pin: f.pin.replace(/\D/g, "").slice(0, 4) }),
       });
       const d = await r.json();
       if (!r.ok || !d.ok) return setError(d.error ?? "No se pudo registrar.");
@@ -358,32 +464,35 @@ function PacienteSignup({ orgs, onDone }: { orgs: OrgOpt[]; onDone: () => void }
   }
 
   return (
-    <div className="space-y-2.5">
-      <p className="text-[13px] text-muted">
+    <div className="space-y-3.5">
+      <div>
+        <h2 className="font-display text-[26px] font-medium tracking-[-.01em]">Creá tu cuenta de paciente</h2>
+      </div>
+      <p className="text-[14px] leading-normal text-neutral-400">
         Alta de paciente. El <strong>email</strong> te sirve para entrar y, junto con el{" "}
         <strong>teléfono</strong>, para recuperar el PIN. Si el consultorio ya te cargó, tienen que
         coincidir con los de tu ficha. Elegí un consultorio (después podés sumarte a más).
       </p>
-      <input value={f.fullName} onChange={set("fullName")} placeholder="Nombre y apellido" className={FIELD} />
-      <input value={f.dni} onChange={set("dni")} placeholder="DNI" className={FIELD} />
-      <input type="date" value={f.dateOfBirth} onChange={set("dateOfBirth")} max={localToday()} className={FIELD} />
-      <input value={f.coverage} onChange={set("coverage")} placeholder="Cobertura (obra social / prepaga)" className={FIELD} />
-      <input type="email" value={f.email} onChange={set("email")} placeholder="Email (para ingresar)" className={FIELD} />
-      <input value={f.phone} onChange={set("phone")} placeholder="Teléfono" className={FIELD} />
-      <select value={f.organizationId} onChange={set("organizationId")} className={FIELD}>
-        {orgs.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.name}
-          </option>
-        ))}
-      </select>
-      <input
-        value={f.pin}
-        onChange={set("pin")}
-        inputMode="numeric"
-        placeholder="Elegí un PIN de 4 dígitos"
-        className={`${FIELD} text-center tracking-[0.4em]`}
-      />
+      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Nombre y apellido</span><input value={f.fullName} onChange={set("fullName")} className={FIELD} /></label>
+      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">DNI</span><input value={f.dni} onChange={set("dni")} className={FIELD} /></label>
+      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Fecha de nacimiento</span><input type="date" value={f.dateOfBirth} onChange={set("dateOfBirth")} max={localToday()} className={FIELD} /></label>
+      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Cobertura (obra social / prepaga)</span><input value={f.coverage} onChange={set("coverage")} className={FIELD} /></label>
+      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Email (para ingresar)</span><input type="email" value={f.email} onChange={set("email")} className={FIELD} /></label>
+      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Teléfono</span><input value={f.phone} onChange={set("phone")} className={FIELD} /></label>
+      <label className="block space-y-1.5">
+        <span className="text-[12px] text-neutral-500">Consultorio</span>
+        <select value={organizationId} onChange={set("organizationId")} className={FIELD}>
+          {orgs.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="space-y-1.5">
+        <span className="text-[12px] text-neutral-500">Elegí un PIN de 4 dígitos</span>
+        <PinBoxes value={f.pin} onChange={(v) => setF({ ...f, pin: v.replace(/\D/g, "").slice(0, 4) })} />
+      </div>
       <button
         onClick={submit}
         disabled={
@@ -475,7 +584,7 @@ function NewOrgWizard({ onDone }: { onDone: () => void }) {
         {STEPS.map((label, i) => (
           <div key={label} className="flex flex-1 flex-col gap-1">
             <div className={`h-1 rounded-full ${i <= step ? "bg-ink" : "bg-hairline"}`} aria-hidden />
-            <span className={`text-[11px] ${i === step ? "font-semibold text-ink" : "text-muted"}`}>
+            <span className={`text-[11px] ${i === step ? "font-medium text-ink" : "text-muted"}`}>
               {i + 1}. {label}
             </span>
           </div>
@@ -484,34 +593,31 @@ function NewOrgWizard({ onDone }: { onDone: () => void }) {
 
       {step === 0 && (
         <div className="space-y-2.5">
-          <p className="text-[13px] text-muted">Dónde queda y cómo se llama.</p>
-          <input autoFocus value={f.orgName} onChange={set("orgName")} placeholder="Nombre del consultorio" className={FIELD} />
-          <input value={f.address} onChange={set("address")} placeholder="Dirección (calle y número)" className={FIELD} />
-          <input value={f.city} onChange={set("city")} placeholder="Localidad / ciudad" className={FIELD} />
-          <input value={f.phone} onChange={set("phone")} placeholder="Teléfono de contacto" className={FIELD} />
-          <input value={f.hours} onChange={set("hours")} placeholder="Días y horarios de atención" className={FIELD} />
+          <div><h2 className="font-display text-[26px] font-medium tracking-[-.01em]">Creá tu consultorio</h2><p className="mt-1.5 text-[14px] text-neutral-400">Dónde queda y cómo se llama.</p></div>
+          <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Nombre del consultorio</span><input autoFocus value={f.orgName} onChange={set("orgName")} className={FIELD} /></label>
+          <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Dirección (calle y número)</span><input value={f.address} onChange={set("address")} className={FIELD} /></label>
+          <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Localidad / ciudad</span><input value={f.city} onChange={set("city")} className={FIELD} /></label>
+          <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Teléfono de contacto</span><input value={f.phone} onChange={set("phone")} className={FIELD} /></label>
+          <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Días y horarios de atención</span><input value={f.hours} onChange={set("hours")} className={FIELD} /></label>
           <button onClick={() => setStep(1)} disabled={!step1ok} className={PRIMARY}>
-            Continuar
+            Siguiente <span className="inline-block transition-transform group-hover:translate-x-1">→</span>
           </button>
         </div>
       )}
 
       {step === 1 && (
         <div className="space-y-2.5">
-          <p className="text-[13px] text-muted">Tu usuario para administrar el consultorio.</p>
-          <input autoFocus value={f.founderName} onChange={set("founderName")} placeholder="Tu nombre completo" className={FIELD} />
-          <input value={f.founderDni} onChange={set("founderDni")} placeholder="Tu DNI" className={FIELD} />
-          <input type="email" value={f.founderEmail} onChange={set("founderEmail")} placeholder="Email (para ingresar)" className={FIELD} />
-          <input value={f.founderPhone} onChange={set("founderPhone")} placeholder="Teléfono" className={FIELD} />
-          <input
-            value={f.pin}
-            onChange={(e) => setF({ ...f, pin: e.target.value.replace(/\D/g, "").slice(0, 4) })}
-            inputMode="numeric"
-            placeholder="Elegí un PIN de 4 dígitos"
-            className={`${FIELD} text-center tracking-[0.4em]`}
-          />
+          <div><h2 className="font-display text-[26px] font-medium tracking-[-.01em]">Tu cuenta</h2><p className="mt-1.5 text-[14px] text-neutral-400">Tu usuario para administrar el consultorio.</p></div>
+          <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Tu nombre completo</span><input autoFocus value={f.founderName} onChange={set("founderName")} className={FIELD} /></label>
+          <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Tu DNI</span><input value={f.founderDni} onChange={set("founderDni")} className={FIELD} /></label>
+          <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Email (para ingresar)</span><input type="email" value={f.founderEmail} onChange={set("founderEmail")} className={FIELD} /></label>
+          <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Teléfono</span><input value={f.founderPhone} onChange={set("founderPhone")} className={FIELD} /></label>
+          <div className="space-y-1.5">
+            <span className="text-[12px] text-neutral-500">Elegí un PIN de 4 dígitos</span>
+            <PinBoxes value={f.pin} onChange={(v) => setF({ ...f, pin: v.replace(/\D/g, "").slice(0, 4) })} />
+          </div>
 
-          <p className="pt-1 text-[13px] font-semibold text-ink">¿Cómo vas a usar la plataforma?</p>
+          <p className="pt-1 text-[13px] font-medium text-ink">¿Cómo vas a usar la plataforma?</p>
           <div className="grid grid-cols-1 gap-2">
             <RoleOption
               active={f.founderRole === "recepcion"}
@@ -542,11 +648,11 @@ function NewOrgWizard({ onDone }: { onDone: () => void }) {
                 <input
                   value={f.specialtyOther}
                   onChange={set("specialtyOther")}
-                  placeholder="Especificá la especialidad / profesión"
+                  aria-label="Especificá la especialidad / profesión" placeholder="Especificá la especialidad / profesión"
                   className={FIELD}
                 />
               )}
-              <input value={f.roomLabel} onChange={set("roomLabel")} placeholder="Consultorio / box (opcional)" className={FIELD} />
+              <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Consultorio / box (opcional)</span><input value={f.roomLabel} onChange={set("roomLabel")} className={FIELD} /></label>
             </>
           )}
 
@@ -555,7 +661,7 @@ function NewOrgWizard({ onDone }: { onDone: () => void }) {
               Atrás
             </button>
             <button onClick={() => setStep(2)} disabled={!step2ok} className={PRIMARY}>
-              Continuar
+              Siguiente <span className="inline-block transition-transform group-hover:translate-x-1">→</span>
             </button>
           </div>
         </div>
@@ -563,8 +669,8 @@ function NewOrgWizard({ onDone }: { onDone: () => void }) {
 
       {step === 2 && (
         <div className="space-y-3">
-          <p className="text-[13px] text-muted">Revisá antes de crear.</p>
-          <dl className="space-y-1.5 rounded-md border border-hairline bg-canvas p-3.5 text-[13px]">
+          <div><h2 className="font-display text-[26px] font-medium tracking-[-.01em]">Revisá antes de crear</h2><p className="mt-1.5 text-[14px] text-neutral-400">Después vas a poder cambiar todo desde Mi consultorio.</p></div>
+          <dl className="flex flex-col border-t border-neutral-800 text-[14px]">
             <Review label="Consultorio" value={f.orgName} />
             <Review label="Dirección" value={[f.address, f.city].filter(Boolean).join(", ")} />
             <Review label="Teléfono" value={f.phone} />
@@ -580,8 +686,8 @@ function NewOrgWizard({ onDone }: { onDone: () => void }) {
               }
             />
           </dl>
-          <p className="text-[12px] text-muted">
-            Después vas a poder dar de alta profesionales y pacientes desde la vista Sistema o el chat.
+          <p className="text-[13px] leading-normal text-neutral-400">
+            Después vas a poder dar de alta profesionales y pacientes desde Equipo, Pacientes o el chat.
           </p>
           <div className="flex gap-2">
             <button onClick={() => setStep(1)} className={GHOST}>
@@ -612,21 +718,27 @@ function RoleOption({
   return (
     <button
       onClick={onClick}
-      className={`rounded-md border px-3.5 py-2.5 text-left transition-colors ${
-        active ? "border-ink bg-ink text-white" : "border-hairline text-ink hover:border-ink"
+      aria-pressed={active}
+      className={`flex items-start gap-3 rounded-md border px-4 py-3.5 text-left transition-colors ${
+        active ? "border-fg bg-surface" : "border-neutral-800 hover:border-neutral-600"
       }`}
     >
-      <span className="block text-[14px] font-semibold">{title}</span>
-      <span className={`mt-0.5 block text-[12px] ${active ? "text-white/80" : "text-muted"}`}>{desc}</span>
+      <span className="mt-[3px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-fg" aria-hidden>
+        {active && <span className="h-1.5 w-1.5 rounded-full bg-fg" />}
+      </span>
+      <span>
+        <span className="block text-[14.5px] font-medium">{title}</span>
+        <span className="mt-0.5 block text-[13px] text-neutral-400">{desc}</span>
+      </span>
     </button>
   );
 }
 
 function Review({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex gap-2">
-      <dt className="w-24 shrink-0 text-muted">{label}</dt>
-      <dd className="min-w-0 flex-1 text-ink">{value || "—"}</dd>
+    <div className="flex justify-between gap-4 border-b border-neutral-800 py-2.5">
+      <dt className="shrink-0 text-neutral-400">{label}</dt>
+      <dd className="min-w-0 text-right text-ink">{value || "—"}</dd>
     </div>
   );
 }

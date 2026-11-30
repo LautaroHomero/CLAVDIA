@@ -5,15 +5,15 @@ import { useEffect, useState } from "react";
 // Shared primitives for the "Sistema" view (list, month calendar, patients).
 
 export const CARD =
-  "flex w-full shrink-0 flex-col gap-3 rounded-xl border border-hairline bg-surface p-5 shadow-card";
+  "flex w-full shrink-0 flex-col gap-3 rounded-xl bg-surface p-5 shadow-sm";
 export const BTN =
-  "rounded-md border border-hairline px-2.5 py-1 text-[12px] font-semibold text-ink transition-colors hover:border-ink disabled:opacity-40";
+  "touch-lg rounded-md border border-neutral-800 px-2.5 py-1 text-[12px] text-neutral-300 transition-[color,background-color,border-color,transform] hover:border-accent-700 hover:bg-accent-900 active:translate-y-px disabled:opacity-40 light:rounded-full light:border-transparent light:bg-neutral-900 light:px-3 light:text-fg light:hover:border-transparent! light:hover:bg-accent-800!";
 export const BTN_DARK =
-  "rounded-md bg-ink px-2.5 py-1 text-[12px] font-semibold text-white transition-colors hover:bg-ink-hover disabled:opacity-40";
+  "touch-lg rounded-md border border-accent bg-accent px-2.5 py-1 text-[12px] font-medium text-bg transition-[opacity,transform] hover:opacity-85 active:translate-y-px disabled:opacity-40 light:rounded-full light:px-3";
 export const BTN_DANGER =
-  "rounded-md bg-[#b23b3b] px-2.5 py-1 text-[12px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40";
+  "touch-lg rounded-md border border-neutral-600 px-2.5 py-1 text-[12px] font-medium text-neutral-200 transition-colors hover:bg-neutral-900 disabled:opacity-40";
 export const FIELD =
-  "w-full rounded-md border border-hairline bg-surface px-2.5 py-1.5 text-[13px] text-ink placeholder:text-muted/70 focus:border-ink focus:outline-none";
+  "w-full rounded-md border border-neutral-800 bg-transparent px-2.5 py-1.5 text-[13px] text-fg placeholder:text-neutral-600 transition-colors focus:border-accent-700 focus:outline-none light:rounded-full light:border-transparent light:bg-neutral-900 light:px-3.5 light:focus:border-accent";
 
 export const pad = (n: number) => String(n).padStart(2, "0");
 export const localToday = () => {
@@ -38,7 +38,7 @@ export const fmtDay = (isoDate: string) =>
     month: "2-digit",
   });
 
-export type CalStatus = "scheduled" | "in-progress" | "completed" | "cancelled";
+export type CalStatus = "scheduled" | "in-progress" | "completed" | "cancelled" | "no-show";
 
 export interface ManageFlags {
   canCancel: boolean;
@@ -63,15 +63,17 @@ export interface CalRowItem {
 
 export const STATUS_DOT: Record<CalStatus, string> = {
   scheduled: "bg-hairline-strong",
-  "in-progress": "bg-[#2e7d5b]",
-  completed: "bg-[#2e7d5b]/40",
-  cancelled: "bg-[#b23b3b]/50",
+  "in-progress": "bg-accent",
+  completed: "bg-neutral-600",
+  cancelled: "bg-neutral-800",
+  "no-show": "bg-neutral-800",
 };
 export const STATUS_LABEL: Record<CalStatus, string> = {
   scheduled: "Agendado",
   "in-progress": "En atención",
   completed: "Atendido",
   cancelled: "Cancelado",
+  "no-show": "Ausente",
 };
 
 // ---------------------------------------------------------------------------
@@ -144,7 +146,7 @@ export function SlotPicker({
         onChange={(e) => setDate(e.target.value)}
         className={FIELD}
       />
-      {err && <p className="text-[12px] text-[#c0392b]">{err}</p>}
+      {err && <p className="text-[12px] text-neutral-200">{err}</p>}
       {!slots && !err && <p className="text-[12px] text-muted">Cargando horarios…</p>}
       {slots && slots.length === 0 && (
         <p className="text-[12px] text-muted">No hay horarios libres{date ? " ese día" : ""}.</p>
@@ -152,7 +154,7 @@ export function SlotPicker({
       <div className="max-h-52 space-y-2 overflow-y-auto">
         {[...byDay.entries()].map(([day, list]) => (
           <div key={day} className="space-y-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wide capitalize text-muted">{fmtDay(day)}</p>
+            <p className="text-[11px] font-medium uppercase tracking-wide capitalize text-muted">{fmtDay(day)}</p>
             <div className="flex flex-wrap gap-1.5">
               {list.map((s) => (
                 <button
@@ -231,12 +233,12 @@ export function CalRow({
   }
 
   return (
-    <div className="rounded-lg border border-hairline px-3 py-2.5">
+    <div className="cl-stagger rounded-lg border border-hairline bg-surface px-3.5 py-3 light:rounded-[14px] light:border-transparent">
       <div className="flex items-start gap-3">
         <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[it.status]}`} aria-hidden />
-        <p className="w-12 shrink-0 text-[13px] font-semibold tabular-nums text-ink">{it.time}</p>
+        <p className="w-12 shrink-0 text-[14px] font-medium tabular-nums text-ink">{it.time}</p>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13px] font-medium text-ink">
+          <p className="truncate text-[14.5px] text-ink">
             {it.who}
             {it.birthday ? " 🎂" : ""}
           </p>
@@ -245,7 +247,7 @@ export function CalRow({
             {it.reason}
           </p>
         </div>
-        <span className="shrink-0 rounded-full bg-canvas px-2 py-0.5 text-[10px] font-semibold text-muted">
+        <span className="shrink-0 text-[12px] text-neutral-500">
           {STATUS_LABEL[it.status]}
         </span>
       </div>
@@ -268,7 +270,7 @@ export function CalRow({
                 </button>
               )}
               {it.manage.needsApproval && (
-                <span className="text-[11px] text-[#9a6a1f]">· con &lt; 24 h queda en revisión del profesional</span>
+                <span className="text-[11px] text-neutral-300">· con &lt; 24 h queda en revisión del profesional</span>
               )}
             </>
           )}
@@ -289,7 +291,7 @@ export function CalRow({
       {mode === "reschedule" && (
         <div className="mt-2 pl-[3.75rem]">
           <div className="flex items-center justify-between">
-            <p className="text-[12px] font-semibold text-ink">Elegí un nuevo horario</p>
+            <p className="text-[12px] font-medium text-ink">Elegí un nuevo horario</p>
             <button className="text-[12px] text-muted hover:text-ink" onClick={() => setMode("idle")}>
               cerrar
             </button>
@@ -303,7 +305,7 @@ export function CalRow({
         </div>
       )}
 
-      {error && <p className="mt-1.5 pl-[3.75rem] text-[12px] text-[#c0392b]">{error}</p>}
+      {error && <p className="mt-1.5 pl-[3.75rem] text-[12px] text-neutral-200">{error}</p>}
     </div>
   );
 }
@@ -420,7 +422,7 @@ export function PatientPicker({
         <div className="rounded-md border border-dashed border-hairline px-2.5 py-2 text-[12px] text-muted">
           Nadie coincide con &ldquo;{q}&rdquo;.{" "}
           <button
-            className="font-semibold text-ink underline underline-offset-2 hover:opacity-80"
+            className="font-medium text-ink underline underline-offset-2 hover:opacity-80"
             onClick={() => setAddingNew(true)}
           >
             Dar de alta a esta persona
@@ -558,7 +560,7 @@ export function NewPatientForm({
             Cancelar
           </button>
         </div>
-        {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
+        {error && <p className="text-[12px] text-neutral-200">{error}</p>}
       </div>
     );
   }
@@ -567,7 +569,7 @@ export function NewPatientForm({
     return (
       <div className="space-y-2 rounded-lg border border-hairline p-3">
         <p className="text-[13px] text-ink">
-          Ya está en el sistema: <span className="font-semibold">{found.fullName}</span>
+          Ya está en el sistema: <span className="font-medium">{found.fullName}</span>
         </p>
         <p className="text-[12px] text-muted">
           DNI {found.dni} · {found.coverage}
@@ -587,7 +589,7 @@ export function NewPatientForm({
             Volver
           </button>
         </div>
-        {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
+        {error && <p className="text-[12px] text-neutral-200">{error}</p>}
       </div>
     );
   }
@@ -614,7 +616,75 @@ export function NewPatientForm({
           Volver
         </button>
       </div>
-      {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
+      {error && <p className="text-[12px] text-neutral-200">{error}</p>}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Cuánto tarda de verdad cada médico (tiempos medidos al abrir/cerrar la consulta)
+// ---------------------------------------------------------------------------
+
+interface DurationStatRow {
+  providerId: string;
+  providerName: string;
+  count: number;
+  avgMinutes: number;
+  medianMinutes: number;
+  scheduledMinutes: number;
+  byReason: { reason: string; count: number; avgMinutes: number }[];
+}
+
+export function DurationStatsCard() {
+  const [rows, setRows] = useState<DurationStatRow[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/stats/durations", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => alive && setRows(d.stats ?? []))
+      .catch(() => alive && setRows([]));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  return (
+    <aside className={CARD}>
+      <h3 className="text-[14px] font-medium tracking-tight text-ink">Cuánto tardan realmente</h3>
+      <p className="text-[12px] text-muted">
+        Tiempo medido desde que se abre la consulta hasta que se cierra (últimos 90 días).
+      </p>
+      {rows === null && <p className="text-[12px] text-muted">Cargando…</p>}
+      {rows?.length === 0 && (
+        <p className="text-[12.5px] text-muted">
+          Todavía no hay consultas medidas. Se registran solas cuando el médico inicia y cierra una consulta.
+        </p>
+      )}
+      {rows?.map((r) => (
+        <div key={r.providerId} className="space-y-1 border-t border-hairline pt-2.5 text-[13px]">
+          <p className="font-medium text-ink">{r.providerName}</p>
+          <p className="text-ink">
+            <span className="font-display text-[20px] font-medium tabular-nums">{r.avgMinutes} min</span>{" "}
+            <span className="text-muted">
+              de promedio · mediana {r.medianMinutes} min · {r.count} consulta{r.count === 1 ? "" : "s"}
+            </span>
+          </p>
+          <p className="text-[12px] text-muted">
+            Se agenda {r.scheduledMinutes} min por turno
+            {Math.abs(r.avgMinutes - r.scheduledMinutes) >= 3
+              ? r.avgMinutes > r.scheduledMinutes
+                ? ` — tarda ~${Math.round(r.avgMinutes - r.scheduledMinutes)} min de más`
+                : ` — le sobran ~${Math.round(r.scheduledMinutes - r.avgMinutes)} min por turno`
+              : " — coincide con la realidad"}
+            .
+          </p>
+          {r.byReason.length > 1 && (
+            <p className="text-[12px] text-muted">
+              {r.byReason.slice(0, 4).map((x) => `${x.reason}: ${x.avgMinutes} min`).join(" · ")}
+            </p>
+          )}
+        </div>
+      ))}
+    </aside>
   );
 }

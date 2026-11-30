@@ -186,7 +186,7 @@ export function ProviderScheduleCard({
     return (
       <aside className={CARD}>
         <div className="flex items-center justify-between">
-          <h3 className="text-[14px] font-semibold tracking-tight text-ink">Horario de trabajo</h3>
+          <h3 className="text-[14px] font-medium tracking-tight text-ink">Horario de trabajo</h3>
           <button className={BTN} onClick={() => setOpen(true)}>
             {canEdit ? "Editar" : "Ver"}
           </button>
@@ -198,7 +198,7 @@ export function ProviderScheduleCard({
   return (
     <aside className={CARD}>
       <div className="flex items-center justify-between">
-        <h3 className="text-[14px] font-semibold tracking-tight text-ink">Horario de trabajo</h3>
+        <h3 className="text-[14px] font-medium tracking-tight text-ink">Horario de trabajo</h3>
         <button className={BTN} onClick={() => setOpen(false)}>
           Cerrar
         </button>
@@ -209,7 +209,7 @@ export function ProviderScheduleCard({
       ) : (
         <>
           <div className="space-y-1.5">
-            <p className="text-[12px] font-semibold text-ink">Patrón semanal</p>
+            <p className="text-[13px] font-medium text-ink">Patrón semanal</p>
             <div className="space-y-1.5">
               {WEEKDAYS.map((wd) => (
                 <WeekdayRow
@@ -229,7 +229,7 @@ export function ProviderScheduleCard({
           </div>
 
           <div className="space-y-1.5 border-t border-hairline pt-3">
-            <p className="text-[12px] font-semibold text-ink">Excepciones por día</p>
+            <p className="text-[13px] font-medium text-ink">Excepciones por día</p>
             <p className="text-[11px] text-muted">
               Cualquier día puntual se puede editar distinto del patrón semanal (horario especial, o cerrado).
             </p>
@@ -258,7 +258,7 @@ export function ProviderScheduleCard({
         </>
       )}
 
-      {error && <p className="text-[11px] text-[#c0392b]">{error}</p>}
+      {error && <p className="text-[11px] text-neutral-200">{error}</p>}
     </aside>
   );
 }
@@ -322,8 +322,8 @@ function WeekdayRow({
   onChange: (windows: Window[]) => void;
 }) {
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-hairline px-2.5 py-2 sm:flex-row sm:items-center sm:gap-3">
-      <span className="w-20 shrink-0 text-[12px] font-medium text-ink">{label}</span>
+    <div className="flex flex-col gap-1.5 border-b border-neutral-800 py-3 sm:flex-row sm:items-center sm:gap-4">
+      <span className="w-28 shrink-0 text-[14.5px] text-ink">{label}</span>
       <FranjaList windows={windows} disabled={disabled} onChange={onChange} />
     </div>
   );
@@ -361,7 +361,7 @@ function DateRow({
             {closed ? "Cerrado" : windows.map((w) => `${w.startTime}–${w.endTime}`).join(", ")}
           </span>
           {hasOverride && (
-            <span className="rounded-pill bg-canvas px-1.5 py-0.5 text-[10px] text-muted">excepción</span>
+            <span className="rounded-pill bg-neutral-900 px-1.5 py-0.5 text-[10px] text-muted">excepción</span>
           )}
         </div>
         {canEdit && (

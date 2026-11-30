@@ -3,7 +3,9 @@ import type { ScheduleOverride, ScheduleRule, TimeWindow } from "@/lib/domain/ty
 /** Turno length — fijo por ahora, no configurable por profesional. */
 export const DEFAULT_SLOT_MINUTES = 30;
 /** Cuántos días hacia adelante se mantienen `slots` generados. */
-export const DEFAULT_WINDOW_DAYS = 30;
+export const DEFAULT_WINDOW_DAYS = 90;
+/** Si la ventana generada queda a menos de estos días, se vuelve a extender (ver `ensureSlotWindow`). */
+export const MIN_WINDOW_DAYS = 45;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

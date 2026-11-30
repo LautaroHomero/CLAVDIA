@@ -11,6 +11,8 @@ export interface SessionClaims {
   patientId?: string;
   /** For staff: the organization chosen at login. */
   activeOrgId?: string;
+  /** Cuándo se emitió la cookie (ms). Si es anterior a `sessions_valid_after` del usuario, se rechaza. */
+  iat?: number;
 }
 
 const DEV_FALLBACK_SECRET = "dev-only-insecure-secret-change-me";
@@ -62,6 +64,7 @@ export function verifySession(token: string | undefined | null): SessionClaims |
       role: parsed.role,
       patientId: parsed.patientId,
       activeOrgId: parsed.activeOrgId,
+      iat: parsed.iat,
     };
   } catch {
     return null;

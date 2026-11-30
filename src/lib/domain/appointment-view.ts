@@ -9,7 +9,7 @@ import {
   getProvider,
   getProviderSettings,
 } from "@/lib/db/repo";
-import type { Actor, Appointment, AppointmentChangeRequest } from "@/lib/domain/types";
+import type { Actor, Appointment, AppointmentChangeRequest, ProviderSettings } from "@/lib/domain/types";
 
 export interface ManageFlags {
   canCancel: boolean;
@@ -19,12 +19,17 @@ export interface ManageFlags {
 }
 
 /** What the caller may do to `appt` from the manual UI. */
-export async function manageFlags(actor: Actor, appt: Appointment): Promise<ManageFlags> {
+export async function manageFlags(
+  actor: Actor,
+  appt: Appointment,
+  /** Ajustes ya cargados (listados largos los traen en bloque para no consultar por turno). */
+  preloaded?: ProviderSettings,
+): Promise<ManageFlags> {
   const off: ManageFlags = { canCancel: false, canReschedule: false, needsApproval: false, blockedReason: null };
   if (appt.status !== "scheduled") return off;
   if (Date.parse(appt.start) <= Date.now()) return off;
 
-  const settings = await getProviderSettings(appt.providerId);
+  const settings = preloaded ?? (await getProviderSettings(appt.providerId));
 
   if (actor.role === "paciente") {
     if (settings.whoCanChange === "staff_only") {
