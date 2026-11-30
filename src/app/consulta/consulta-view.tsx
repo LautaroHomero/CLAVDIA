@@ -3,18 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowCounterClockwiseIcon,
-  CalendarPlusIcon,
   CheckIcon,
-  EnvelopeSimpleIcon,
-  FlaskIcon,
   MicrophoneIcon,
   PauseIcon,
-  PillIcon,
-  SealCheckIcon,
   SignatureIcon,
   StopIcon,
   WarningIcon,
-  type Icon,
 } from "@phosphor-icons/react";
 import type { Actor } from "@/lib/domain/types";
 import type { ClinicalNote, ConsultationRow, TranscriptSegment } from "@/lib/db/repo";
@@ -22,7 +16,7 @@ import type { Proposal } from "@/lib/domain/consultation";
 import type { StockItem } from "@/lib/domain/stock";
 import { usePoll } from "../assistant/panels";
 import { PatientPicker, type PatientHit, BTN, FIELD } from "../system-shared";
-import { BTN_GHOST, BTN_PRIMARY, Caret, FadeRule, firstName, greeting, initials, Spinner } from "../ui";
+import { BTN_GHOST, BTN_PRIMARY, Caret, FadeRule, firstName, greeting, initials, Pulse, Spinner } from "../ui";
 import { useMicLevel, useSpeechRecognition } from "../use-speech";
 
 /*
@@ -59,12 +53,7 @@ const NOTE_SECTIONS: { key: keyof ClinicalNote; label: string }[] = [
   { key: "plan", label: "Plan" },
 ];
 
-const KIND_ICON: Record<Proposal["kind"], Icon> = {
-  rx: PillIcon,
-  lab: FlaskIcon,
-  turno: CalendarPlusIcon,
-  msg: EnvelopeSimpleIcon,
-};
+const KIND_LABEL: Record<Proposal["kind"], string> = { rx: "Receta", lab: "Orden", turno: "Turno", msg: "Mensaje" };
 
 const STEPS = ["Dictado", "Nota clínica", "Receta y órdenes", "Firma"];
 const STEP_IDX: Record<Phase, number> = { idle: 0, rec: 0, paused: 0, writing: 1, review: 2, signing: 3, signed: 4 };
@@ -570,12 +559,12 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
         {/* Derecha: nota clínica */}
         <div className="flex min-h-0 flex-col">
           <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-8 py-[22px]">
-            <div className="flex items-center gap-2.5">
-              <span className="text-[15px] font-medium">Nota clínica</span>
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <h2 className="font-display text-[22px] font-medium leading-tight tracking-[-.01em]">Nota clínica</h2>
               {phase === "writing" && (
-                <span className="flex items-center gap-2 text-[12.5px] text-accent-300">
-                  <Spinner />
-                  Klavdia está redactando
+                <span className="flex items-center gap-2 text-[12.5px] text-neutral-400">
+                  <Pulse />
+                  Klavdia está redactando…
                 </span>
               )}
               {phase === "review" && (
@@ -597,16 +586,15 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
             {showActs && note && (
               <div className="flex animate-cl-in flex-col gap-2.5 [animation-duration:.4s]">
                 <FadeRule />
-                <span className="text-[13px] font-medium">Acciones detectadas en el dictado</span>
+                <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Acciones detectadas en el dictado</span>
                 {proposals.length === 0 ? (
                   <p className="text-[13px] text-neutral-400">
                     No se detectaron recetas, estudios ni controles en lo que dijiste.
                   </p>
                 ) : (
-                  <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div className="flex flex-col">
                     {proposals.map((a, i) => {
                       const on = Boolean(selected[a.id]);
-                      const IconC = KIND_ICON[a.kind];
                       const blocked = a.kind === "turno" && !a.slotId;
                       return (
                         <button
@@ -614,25 +602,27 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
                           disabled={phase !== "review" || blocked}
                           onClick={() => setSelected((s) => ({ ...s, [a.id]: !s[a.id] }))}
                           aria-pressed={on}
-                          className={`grid animate-cl-in grid-cols-[18px_22px_1fr] items-center gap-2.5 rounded-lg border bg-surface px-3 py-[11px] text-left transition-colors enabled:hover:bg-accent-900 disabled:cursor-default ${
-                            on && !blocked ? "border-accent" : "border-neutral-800"
-                          } ${blocked ? "opacity-60" : ""}`}
+                          className={`grid animate-cl-in grid-cols-[18px_minmax(0,1fr)_auto] items-start gap-3 border-b border-neutral-800 py-3 text-left transition-colors disabled:cursor-default ${
+                            blocked ? "opacity-60" : ""
+                          }`}
                           style={{ animationDelay: `${i * 0.08}s` }}
                         >
                           <span
-                            className={`flex h-4 w-4 items-center justify-center rounded-sm border text-bg transition-colors ${
-                              on && !blocked ? "border-accent bg-accent" : "border-neutral-700"
+                            className={`mt-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-[5px] border-[1.5px] text-bg transition-colors ${
+                              on && !blocked ? "border-fg bg-fg" : "border-neutral-600"
                             }`}
                           >
                             {on && !blocked && <CheckIcon size={11} weight="bold" />}
                           </span>
-                          <IconC size={18} className="text-accent-300" />
                           <span className="flex min-w-0 flex-col gap-0.5">
-                            <span className="text-[13.5px] font-medium">{a.title}</span>
-                            <span className="text-[12px] leading-[1.4] text-neutral-400">{a.detail}</span>
+                            <span className={`text-[14px] ${on && !blocked ? "" : "text-neutral-500"}`}>{a.title}</span>
+                            <span className="text-[12.5px] leading-[1.4] text-neutral-500">{a.detail}</span>
                             {a.kind === "msg" && on && (
                               <span className="mt-1 text-[12px] italic leading-[1.4] text-neutral-300">«{a.body}»</span>
                             )}
+                          </span>
+                          <span className="rounded-pill border border-neutral-800 px-2 py-[2px] text-[11.5px] text-neutral-400">
+                            {KIND_LABEL[a.kind]}
                           </span>
                         </button>
                       );
@@ -643,23 +633,28 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
             )}
 
             {phase === "signed" && (
-              <div className="flex animate-cl-in flex-col gap-2 rounded-xl bg-accent-900 px-[18px] py-4">
-                <span className="flex items-center gap-2 text-[14px] text-accent-100">
-                  <SealCheckIcon weight="fill" size={18} className="text-accent-400" />
-                  Firmado por {actor.name}
-                </span>
+              <div className="flex animate-cl-in flex-col gap-1">
+                <div className="mb-2 flex flex-wrap items-center gap-3">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-fg text-bg">
+                    <CheckIcon size={14} weight="bold" />
+                  </span>
+                  <span className="font-display text-[22px] font-medium leading-tight tracking-[-.01em]">Consulta cerrada</span>
+                  <span className="text-[12.5px] text-neutral-400">Firmada por {actor.name}</span>
+                </div>
+                <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Lo que se hizo</span>
                 {done.map((t, i) => (
                   <span
                     key={t}
-                    className="flex animate-cl-in items-center gap-2 text-[13px] text-accent-200"
+                    className="grid animate-cl-in grid-cols-[18px_1fr_auto] items-center gap-3 border-b border-neutral-800 py-3 text-[14px]"
                     style={{ animationDelay: `${i * 0.12}s` }}
                   >
                     <CheckIcon size={14} />
                     {t}
+                    <span className="rounded-pill border border-fg px-2 py-[2px] text-[11.5px]">Hecho</span>
                   </span>
                 ))}
                 {failed.map((t) => (
-                  <span key={t} className="flex items-center gap-2 text-[13px] text-neutral-300">
+                  <span key={t} className="flex items-center gap-2 border-b border-neutral-800 py-3 text-[13px] text-neutral-300">
                     <WarningIcon size={14} />
                     {t}
                   </span>
