@@ -13,7 +13,7 @@ import {
   providerAppointments,
 } from "@/lib/db/repo";
 import { buildPatientBriefing } from "@/lib/domain/briefing";
-import { DEMO_TODAY, DEMO_TOMORROW } from "@/lib/domain/clock";
+import { todayIso, tomorrowIso } from "@/lib/domain/clock";
 import type { Actor, Appointment } from "@/lib/domain/types";
 
 /*
@@ -96,7 +96,7 @@ export function matchQuickIntent(text: string, role: Actor["role"]): { intent: I
 // ---------------------------------------------------------------------------
 
 const ars = (n: number) => `$${n.toLocaleString("es-AR")}`;
-const dayOf = (d: Day) => (d === "hoy" ? DEMO_TODAY : DEMO_TOMORROW);
+const dayOf = (d: Day) => (d === "hoy" ? todayIso() : tomorrowIso());
 const dayLabel = (d: Day) => {
   const s = new Date(`${dayOf(d)}T12:00:00`).toLocaleDateString("es-AR", {
     weekday: "long",
@@ -150,7 +150,7 @@ async function answerStaff(actor: Actor, intent: Intent, day: Day): Promise<stri
       if (pid) {
         const lines = await agendaLines(pid, day);
         if (!lines.length) return `**${dayLabel(day)}** no tenés turnos en ${org.name}.`;
-        const extra = day === "hoy" ? `\n\n${runningLine(await providerAgenda(pid, DEMO_TODAY))}` : "";
+        const extra = day === "hoy" ? `\n\n${runningLine(await providerAgenda(pid, todayIso()))}` : "";
         return `**${dayLabel(day)}** · ${lines.length} ${lines.length === 1 ? "turno" : "turnos"}\n\n${lines.join("\n")}${extra}`;
       }
       const providers = await listProviders(org.id, { activeOnly: true });
@@ -167,7 +167,7 @@ async function answerStaff(actor: Actor, intent: Intent, day: Day): Promise<stri
     }
     case "proximo": {
       if (!pid) return null;
-      const a = await providerAgenda(pid, DEMO_TODAY);
+      const a = await providerAgenda(pid, todayIso());
       const target = a.inAttention ?? a.next;
       if (!target) return "No quedan pacientes en tu agenda de hoy.";
       const b = await buildPatientBriefing(target.patientId, org.id);
@@ -195,7 +195,7 @@ async function answerStaff(actor: Actor, intent: Intent, day: Day): Promise<stri
       )}\n\nSe resuelven desde **Aprobaciones** (o Slack).`;
     }
     case "caja": {
-      const r = await buildDayReport(org.id, DEMO_TODAY, pid);
+      const r = await buildDayReport(org.id, todayIso(), pid);
       const pending = r.providers.reduce((a, p) => a + p.stillScheduled, 0);
       const per = pid
         ? ""
@@ -211,7 +211,7 @@ async function answerStaff(actor: Actor, intent: Intent, day: Day): Promise<stri
       const providers = pid ? [pid] : (await listProviders(org.id, { activeOnly: true })).map((p) => p.id);
       const lines: string[] = [];
       for (const id of providers) {
-        const a = await providerAgenda(id, DEMO_TODAY);
+        const a = await providerAgenda(id, todayIso());
         if (!a.inAttention && !a.next) continue;
         lines.push(pid ? runningLine(a) : `- **${a.providerName}**: ${runningLine(a).replace(/^La agenda viene /, "")}`);
       }
@@ -250,7 +250,7 @@ async function answerPatient(actor: Actor, intent: Intent): Promise<string | nul
   switch (intent) {
     case "agenda": {
       const appts = (await getAppointmentsForPatient(pid, orgIds)).filter(
-        (a) => a.start.slice(0, 10) >= DEMO_TODAY && a.status !== "cancelled" && a.status !== "completed" && a.status !== "no-show",
+        (a) => a.start.slice(0, 10) >= todayIso() && a.status !== "cancelled" && a.status !== "completed" && a.status !== "no-show",
       );
       if (!appts.length) return "No tenés turnos próximos. Si querés, pedime uno.";
       const lines = await Promise.all(
@@ -269,14 +269,14 @@ async function answerPatient(actor: Actor, intent: Intent): Promise<string | nul
       return `Tus próximos turnos:\n\n${lines.join("\n")}`;
     }
     case "demora": {
-      const appt = await patientNextAppointment(pid, DEMO_TODAY, orgIds);
-      const notices = (await listPatientNotices(pid, DEMO_TODAY)).map((n) => n.message);
+      const appt = await patientNextAppointment(pid, todayIso(), orgIds);
+      const notices = (await listPatientNotices(pid, todayIso())).map((n) => n.message);
       if (!appt) return notices.length ? notices.join("\n\n") : "Hoy no tenés turno.";
-      const a = await providerAgenda(appt.providerId, DEMO_TODAY);
+      const a = await providerAgenda(appt.providerId, todayIso());
       const e = [a.inAttention, a.next, ...a.upcoming].find((x) => x?.appointmentId === appt.id);
       if (!e) return "Hoy no tenés turno pendiente.";
       if (e.status === "in-progress") return "Ya estás en atención.";
-      const earlier = await earlierOpeningToday(appt.providerId, DEMO_TODAY, e.estimated);
+      const earlier = await earlierOpeningToday(appt.providerId, todayIso(), e.estimated);
       const delay =
         e.delayMinutes >= 5
           ? `Viene con **+${e.delayMinutes} min** de demora: te atenderían cerca de las **${e.estimated}**.`

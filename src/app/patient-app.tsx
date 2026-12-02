@@ -12,9 +12,9 @@ import { HistorialTab } from "./historial-tab";
 import { BTN_GHOST, BTN_PRIMARY, firstName, initials, ThemeToggle, Thinking, useTheme, Wordmark } from "./ui";
 
 // Klavdia para pacientes: pensada para el celular y para instalarse en la pantalla de inicio (PWA).
-// Cuatro pestañas: Mi turno (cuánto falta, demoras, avisos) · Reservar (buscar práctica y horario) · Chat con Klavdia · Mis turnos (calendario y ficha).
+// Cuatro pestañas: Mi turno (cuánto falta, demoras, avisos) · Chat con Klavdia · Turnos (los tuyos + reservar uno nuevo) · Historial.
 
-type Tab = "turno" | "reservar" | "chat" | "turnos" | "historial";
+type Tab = "turno" | "chat" | "turnos" | "historial";
 
 /** ¿Pantalla ancha (computadora)? La app del paciente es de celular: en compu se le avisa. */
 function useIsWide(): boolean {
@@ -87,13 +87,17 @@ type PatientAgenda = {
 export function PatientApp({
   actor,
   thread,
+  aiEnabled,
   onLogout,
 }: {
   actor: Actor;
   thread: ThreadProps;
+  aiEnabled: boolean;
   onLogout: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("turno");
+  // Dentro de Turnos: false = lista de turnos, true = flujo para reservar uno nuevo.
+  const [reserving, setReserving] = useState(false);
   const wide = useIsWide();
   const [stay, setStay] = useState(false);
   const { messages, status, error } = thread;
@@ -110,11 +114,18 @@ export function PatientApp({
     setTab("chat");
     thread.send(text);
   };
+  const reserve = () => {
+    setTab("turnos");
+    setReserving(true);
+  };
 
   const tabBtn = (id: Tab, label: string) => (
     <button
       key={id}
-      onClick={() => setTab(id)}
+      onClick={() => {
+        setTab(id);
+        if (id === "turnos") setReserving(false);
+      }}
       aria-current={tab === id ? "page" : undefined}
       className={`relative flex h-14 flex-1 items-center justify-center px-1 text-[13px] transition-colors ${
         tab === id ? "font-medium text-fg" : "text-neutral-400"
@@ -142,13 +153,11 @@ export function PatientApp({
         </header>
 
         <main className="flex min-h-0 flex-1 flex-col">
-          {tab === "turno" && <TurnoTab actor={actor} onAsk={ask} />}
-
-          {tab === "reservar" && <ReservarTab />}
+          {tab === "turno" && <TurnoTab actor={actor} onAsk={aiEnabled ? ask : undefined} onReserve={reserve} />}
 
           {tab === "historial" && <HistorialTab />}
 
-          {tab === "chat" && (
+          {aiEnabled && tab === "chat" && (
             <>
               <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-2 pt-4">
                 {messages.length === 0 && (
@@ -199,11 +208,14 @@ export function PatientApp({
             </>
           )}
 
-          {tab === "turnos" && (
-            <div className="flex min-h-0 flex-1 px-4 pb-4 pt-3">
-              <SystemView actor={actor} />
-            </div>
-          )}
+          {tab === "turnos" &&
+            (reserving ? (
+              <ReservarTab onBack={() => setReserving(false)} onAskKlavdia={aiEnabled ? ask : undefined} />
+            ) : (
+              <div className="flex min-h-0 flex-1 px-4 pb-4 pt-3">
+                <SystemView actor={actor} onReserve={() => setReserving(true)} />
+              </div>
+            ))}
         </main>
 
         <nav
@@ -212,8 +224,7 @@ export function PatientApp({
           aria-label="Secciones"
         >
           {tabBtn("turno", "Mi turno")}
-          {tabBtn("reservar", "Reservar")}
-          {tabBtn("chat", "Chat")}
+          {aiEnabled && tabBtn("chat", "Chat")}
           {tabBtn("turnos", "Turnos")}
           {tabBtn("historial", "Historial")}
         </nav>
@@ -304,7 +315,16 @@ function countdownLabel(mins: number, inProgress: boolean): string {
   return `Faltan ${Math.floor(mins / 60)} h ${mins % 60} min`;
 }
 
-function TurnoTab({ actor, onAsk }: { actor: Actor; onAsk: (text: string) => void }) {
+function TurnoTab({
+  actor,
+  onAsk,
+  onReserve,
+}: {
+  actor: Actor;
+  /** Solo con el asistente prendido: «Voy más tarde» / «Ir más temprano» se resuelven hablando con él. */
+  onAsk?: (text: string) => void;
+  onReserve: () => void;
+}) {
   const [data] = usePoll<PatientAgenda>("/api/agenda", 8000);
   const now = useNow();
   const [used, setUsed] = useState(false);
@@ -325,8 +345,8 @@ function TurnoTab({ actor, onAsk }: { actor: Actor; onAsk: (text: string) => voi
         target.setHours(h, m, 0, 0);
         mins = Math.ceil((target.getTime() - now) / 60000);
       }
-      const canLater = !used && delay >= 10 && !data.inProgress;
-      const canEarlier = !used && Boolean(data.earlierAt) && !data.inProgress;
+      const canLater = Boolean(onAsk) && !used && delay >= 10 && !data.inProgress;
+      const canEarlier = Boolean(onAsk) && !used && Boolean(data.earlierAt) && !data.inProgress;
       const note = data.inProgress
         ? "Tu profesional te va a llamar en breve."
         : data.notices.at(-1) ??
@@ -360,7 +380,7 @@ function TurnoTab({ actor, onAsk }: { actor: Actor; onAsk: (text: string) => voi
                 <button
                   onClick={() => {
                     setUsed(true);
-                    onAsk("Voy a llegar más tarde.");
+                    onAsk?.("Voy a llegar más tarde.");
                   }}
                   className={`${BTN_GHOST} h-11`}
                 >
@@ -371,7 +391,7 @@ function TurnoTab({ actor, onAsk }: { actor: Actor; onAsk: (text: string) => voi
                 <button
                   onClick={() => {
                     setUsed(true);
-                    onAsk(`¿Puedo ir más temprano? Vi que hay lugar ${data.earlierAt}.`);
+                    onAsk?.(`¿Puedo ir más temprano? Vi que hay lugar ${data.earlierAt}.`);
                   }}
                   className={`${BTN_PRIMARY} h-11 ${canLater ? "" : "col-span-2"}`}
                 >
@@ -407,8 +427,10 @@ function TurnoTab({ actor, onAsk }: { actor: Actor; onAsk: (text: string) => voi
       body = (
         <div className={card}>
           <div className="text-[16px] font-medium">No tenés turnos próximos</div>
-          <p className="text-[13px] text-neutral-400">Pedíselo a Klavdia por el chat.</p>
-          <button onClick={() => onAsk("Quiero sacar un turno.")} className={`${BTN_PRIMARY} h-11`}>
+          <p className="text-[13px] text-neutral-400">
+            {onAsk ? "Pedíselo a Klavdia por el chat o elegí un horario vos." : "Elegí consultorio, práctica y horario."}
+          </p>
+          <button onClick={onReserve} className={`${BTN_PRIMARY} h-11`}>
             Sacar un turno
           </button>
         </div>

@@ -5,7 +5,7 @@
  * authorization (role / org / ownership); this module only touches the data and
  * keeps the live-agenda notices in sync.
  */
-import { DEMO_TODAY, isStaleStart } from "@/lib/domain/clock";
+import { todayIso, isStaleStart } from "@/lib/domain/clock";
 import { sendPushToPatient } from "@/lib/notify/push";
 import { notifyAppointmentBooked, notifyAppointmentCancelled } from "@/lib/domain/appointment-notifications";
 import {
@@ -48,15 +48,15 @@ export async function refreshWaitingNotices(
   orgId: string,
   providerId: string,
 ): Promise<WaitingNotice[]> {
-  const agenda = await providerAgenda(providerId, DEMO_TODAY);
+  const agenda = await providerAgenda(providerId, todayIso());
   const out: WaitingNotice[] = [];
   for (const e of [...(agenda.next ? [agenda.next] : []), ...agenda.upcoming]) {
     // Turno cuyo horario ya pasó (nadie lo cerró): no se avisa ni se deja un aviso vigente.
-    if (isStaleStart(`${DEMO_TODAY}T${e.scheduled}:00`)) {
+    if (isStaleStart(`${todayIso()}T${e.scheduled}:00`)) {
       await clearNoticesForAppointment(e.appointmentId);
       continue;
     }
-    const earlier = await earlierOpeningToday(providerId, DEMO_TODAY, e.estimated);
+    const earlier = await earlierOpeningToday(providerId, todayIso(), e.estimated);
     let msg: string | null = null;
     if (e.delayMinutes >= 10) {
       msg =
@@ -70,8 +70,8 @@ export async function refreshWaitingNotices(
     }
     if (msg) {
       // Solo se notifica si el aviso es nuevo o cambió (esta función corre seguido).
-      const already = (await listPatientNotices(e.patientId, DEMO_TODAY)).some((n) => n.message === msg);
-      await replacePatientNotice(orgId, e.appointmentId, e.patientId, DEMO_TODAY, msg);
+      const already = (await listPatientNotices(e.patientId, todayIso())).some((n) => n.message === msg);
+      await replacePatientNotice(orgId, e.appointmentId, e.patientId, todayIso(), msg);
       if (!already) {
         await sendPushToPatient(e.patientId, {
           title: e.delayMinutes >= 10 ? `Demora de ${e.delayMinutes} min` : "Se liberó un horario antes",
@@ -130,7 +130,7 @@ export async function cancelAppointment(
   const appointment = await cancelAppointmentById(appointmentId);
   await clearNoticesForAppointment(appointmentId);
   await notifyAppointmentCancelled(appointment);
-  const notices = existing.start.startsWith(DEMO_TODAY)
+  const notices = existing.start.startsWith(todayIso())
     ? await refreshWaitingNotices(existing.organizationId, existing.providerId)
     : [];
   return { ok: true, appointment, notices };
@@ -175,7 +175,7 @@ export async function rescheduleAppointment(
     existing.price || (await priceForReason(appointment.providerId, existing.reason)),
   );
   const notices =
-    existing.start.startsWith(DEMO_TODAY) || appointment.start.startsWith(DEMO_TODAY)
+    existing.start.startsWith(todayIso()) || appointment.start.startsWith(todayIso())
       ? await refreshWaitingNotices(existing.organizationId, existing.providerId)
       : [];
   return { ok: true, appointment, previousAppointmentId: appointmentId, notices };
@@ -202,7 +202,7 @@ export async function closeAppointment(
   }
   const closed = (await getAppointment(appointmentId)) ?? appt;
   // Quienes siguen esperando ven la agenda corrida y sin el turno cerrado.
-  if (appt.start.startsWith(DEMO_TODAY)) await refreshWaitingNotices(appt.organizationId, appt.providerId);
+  if (appt.start.startsWith(todayIso())) await refreshWaitingNotices(appt.organizationId, appt.providerId);
   return { ok: true, appointment: closed };
 }
 
@@ -224,7 +224,7 @@ export const flowState = (a: Pick<Appointment, "status" | "arrivedAt">): FlowSta
  * Los pasos de "hoy" (llegó, en consulta, se fue, ausente) solo valen el día del turno;
  * cancelar sirve cualquier día. Un turno cancelado no se reabre: se agenda de nuevo.
  */
-export function allowedFlow(a: Pick<Appointment, "status" | "arrivedAt" | "start">, today: string = DEMO_TODAY): FlowTarget[] {
+export function allowedFlow(a: Pick<Appointment, "status" | "arrivedAt" | "start">, today: string = todayIso()): FlowTarget[] {
   const isToday = a.start.startsWith(today);
   switch (flowState(a)) {
     case "scheduled":
@@ -288,7 +288,7 @@ export async function moveAppointmentFlow(
   }
 
   // Quien sigue esperando ve la agenda corrida con el cambio.
-  if (appt.start.startsWith(DEMO_TODAY) && to !== "cancelled") {
+  if (appt.start.startsWith(todayIso()) && to !== "cancelled") {
     await refreshWaitingNotices(appt.organizationId, appt.providerId);
   }
   return { ok: true, appointment: (await getAppointment(appointmentId)) ?? appt, from };

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { RescheduleSheet } from "./booking-ui";
 
 // Shared primitives for the "Sistema" view (list, month calendar, patients).
 
@@ -184,10 +185,13 @@ export function CalRow({
   it,
   showProvider,
   onDone,
+  card,
 }: {
   it: CalRowItem;
   showProvider: boolean;
   onDone: (msg: string) => void;
+  /** Tarjeta del paciente (celular): «Hoy · 10:00», estado a la derecha y acciones a lo ancho. */
+  card?: { dayLabel: string };
 }) {
   const [mode, setMode] = useState<"idle" | "confirm-cancel" | "reschedule">("idle");
   const [busy, setBusy] = useState(false);
@@ -234,38 +238,52 @@ export function CalRow({
 
   return (
     <div className="cl-stagger rounded-lg border border-hairline bg-surface px-3.5 py-3 light:rounded-[14px] light:border-transparent">
-      <div className="flex items-start gap-3">
-        <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[it.status]}`} aria-hidden />
-        <p className="w-12 shrink-0 text-[14px] font-medium tabular-nums text-ink">{it.time}</p>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[14.5px] text-ink">
-            {it.who}
-            {it.birthday ? " 🎂" : ""}
-          </p>
-          <p className="truncate text-[12px] text-muted">
-            {showProvider && it.provider ? `${it.provider} · ` : ""}
-            {it.reason}
+      {card ? (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="text-[14.5px] font-medium tabular-nums text-ink">
+              {card.dayLabel} · {it.time}
+            </p>
+            <span className="shrink-0 text-[12px] text-neutral-500">{STATUS_LABEL[it.status]}</span>
+          </div>
+          <p className="text-[13px] text-muted">
+            {[it.provider ?? it.who.split(" · ")[0], it.reason].filter(Boolean).join(" · ")}
           </p>
         </div>
-        <span className="shrink-0 text-[12px] text-neutral-500">
-          {STATUS_LABEL[it.status]}
-        </span>
-      </div>
+      ) : (
+      <div className="flex items-start gap-3">
+          <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[it.status]}`} aria-hidden />
+          <p className="w-12 shrink-0 text-[14px] font-medium tabular-nums text-ink">{it.time}</p>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[14.5px] text-ink">
+              {it.who}
+              {it.birthday ? " 🎂" : ""}
+            </p>
+            <p className="truncate text-[12px] text-muted">
+              {showProvider && it.provider ? `${it.provider} · ` : ""}
+              {it.reason}
+            </p>
+          </div>
+          <span className="shrink-0 text-[12px] text-neutral-500">
+            {STATUS_LABEL[it.status]}
+          </span>
+        </div>
+      )}
 
       {(canAct || it.manage.blockedReason) && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 pl-[3.75rem]">
+        <div className={`mt-2 flex flex-wrap items-center gap-2 ${card ? "" : "pl-[3.75rem]"}`}>
           {it.manage.blockedReason && !canAct && (
             <span className="text-[11px] text-muted">{it.manage.blockedReason}</span>
           )}
           {mode === "idle" && canAct && (
             <>
               {it.manage.canReschedule && (
-                <button className={BTN} onClick={() => setMode("reschedule")}>
+                <button className={`${BTN} ${card ? "h-9 flex-1" : ""}`} onClick={() => setMode("reschedule")}>
                   Reprogramar
                 </button>
               )}
               {it.manage.canCancel && (
-                <button className={BTN} onClick={() => setMode("confirm-cancel")}>
+                <button className={`${BTN} ${card ? "h-9 flex-1" : ""}`} onClick={() => setMode("confirm-cancel")}>
                   Cancelar
                 </button>
               )}
@@ -276,7 +294,9 @@ export function CalRow({
           )}
           {mode === "confirm-cancel" && (
             <>
-              <span className="text-[12px] text-ink">¿Cancelar el turno de las {it.time}?</span>
+              <span className={`text-[12px] text-ink ${card ? "w-full" : ""}`}>
+                ¿Cancelar el turno {card ? `del ${card.dayLabel} · ${it.time}` : `de las ${it.time}`}?
+              </span>
               <button className={BTN_DANGER} disabled={busy} onClick={cancel}>
                 Sí, cancelar
               </button>
@@ -288,7 +308,24 @@ export function CalRow({
         </div>
       )}
 
-      {mode === "reschedule" && (
+      {mode === "reschedule" && card && (
+        <RescheduleSheet
+          current={`${card.dayLabel} · ${it.time}`}
+          organizationId={it.organizationId}
+          providerId={it.providerId}
+          providerName={it.provider}
+          needsApproval={it.manage.needsApproval}
+          busy={busy}
+          error={error}
+          onPick={reschedule}
+          onClose={() => {
+            setMode("idle");
+            setError("");
+          }}
+        />
+      )}
+
+      {mode === "reschedule" && !card && (
         <div className="mt-2 pl-[3.75rem]">
           <div className="flex items-center justify-between">
             <p className="text-[12px] font-medium text-ink">Elegí un nuevo horario</p>
@@ -305,7 +342,9 @@ export function CalRow({
         </div>
       )}
 
-      {error && <p className="mt-1.5 pl-[3.75rem] text-[12px] text-neutral-200">{error}</p>}
+      {error && !(card && mode === "reschedule") && (
+        <p className={`mt-1.5 text-[12px] text-neutral-200 ${card ? "" : "pl-[3.75rem]"}`}>{error}</p>
+      )}
     </div>
   );
 }

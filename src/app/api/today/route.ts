@@ -1,5 +1,5 @@
 import { actorFromRequest } from "@/lib/auth/actor";
-import { DEMO_TODAY } from "@/lib/domain/clock";
+import { todayIso } from "@/lib/domain/clock";
 import { closeStaleAppointments, getPatientNames, getProviderNames, providerAgenda } from "@/lib/db/repo";
 import { getSql } from "@/lib/db/connection";
 import { allowedFlow, flowState } from "@/lib/domain/scheduling";
@@ -17,14 +17,14 @@ export async function GET(req: Request) {
   const onlyProvider = actor.role === "medico" ? org.providerId ?? null : null;
   const rows = (await getSql()`
     SELECT id, patient_id, provider_id, start, status, started_at, arrived_at FROM appointments
-    WHERE organization_id = ${org.id} AND substr(start, 1, 10) = ${DEMO_TODAY} AND status <> 'cancelled'
+    WHERE organization_id = ${org.id} AND substr(start, 1, 10) = ${todayIso()} AND status <> 'cancelled'
       AND (${onlyProvider}::text IS NULL OR provider_id = ${onlyProvider})
     ORDER BY start`) as unknown as { id: string; patient_id: string; provider_id: string; start: string; status: string; started_at: string | null; arrived_at: string | null }[];
 
   const agendas = new Map<string, Awaited<ReturnType<typeof providerAgenda>>>();
   // Agendas, pacientes y profesionales en paralelo / en bloque.
   const [agendaList, patients, provNames] = await Promise.all([
-    Promise.all([...new Set(rows.map((r) => r.provider_id))].map(async (pid) => [pid, await providerAgenda(pid, DEMO_TODAY)] as const)),
+    Promise.all([...new Set(rows.map((r) => r.provider_id))].map(async (pid) => [pid, await providerAgenda(pid, todayIso())] as const)),
     getPatientNames(rows.map((r) => r.patient_id)),
     getProviderNames(rows.map((r) => r.provider_id)),
   ]);
@@ -61,7 +61,7 @@ export async function GET(req: Request) {
     }),
   );
 
-  const label = new Date(`${DEMO_TODAY}T12:00:00`).toLocaleDateString("es-AR", {
+  const label = new Date(`${todayIso()}T12:00:00`).toLocaleDateString("es-AR", {
     weekday: "short",
     day: "numeric",
     month: "short",

@@ -152,19 +152,12 @@ export function MonthCalendar({
     if (view !== "week") return;
     let alive = true;
     const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
-    Promise.all(
-      days.map((k) =>
-        fetch(`/api/calendar-grid?${new URLSearchParams({ date: k })}`, { cache: "no-store" })
-          .then((r) => r.json())
-          .then((d) => [k, d] as const)
-          .catch(() => [k, null] as const),
-      ),
-    ).then((rs) => {
-      if (!alive) return;
-      const o: Record<string, DayResp> = {};
-      for (const [k, d] of rs) if (d && !d.error) o[k] = d;
-      setWeek(o);
-    });
+    fetch(`/api/calendar-grid?${new URLSearchParams({ dates: days.join(",") })}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d: { days?: Record<string, DayResp>; error?: string }) => {
+        if (alive && d.days) setWeek(d.days);
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };
@@ -255,6 +248,57 @@ export function MonthCalendar({
   const slotAt = (pid: string, t: string) => day?.freeSlots.find((s) => s.providerId === pid && s.time === t);
   const current = apptId ? live.find((a) => a.id === apptId) ?? null : null;
 
+  const [finding, setFinding] = useState(false);
+  /** «Nuevo turno» de la barra: abre el panel con el primer horario libre desde el día que se está viendo. */
+  async function newFromFirstFree() {
+    setMoving(null);
+    setApptId(null);
+    setToast("");
+    const nowHm = (() => {
+      const n = new Date();
+      return `${pad(n.getHours())}:${pad(n.getMinutes())}`;
+    })();
+    const notPast = (k: string, t: string) => k > today || (k === today && t >= nowHm);
+    // Primero lo que ya está cargado en pantalla.
+    if (view === "day" && day) {
+      const s = [...day.freeSlots].sort((a, b) => a.time.localeCompare(b.time)).find((x) => notPast(date, x.time));
+      if (s) return setSlot(s);
+    }
+    if (view === "week") {
+      for (const k of visibleDays) {
+        const s = [...wSlots(k)].sort((a, b) => a.time.localeCompare(b.time)).find((x) => notPast(k, x.time));
+        if (s) return pickWeekSlot(k, s);
+      }
+    }
+    // Si no, el próximo libre del consultorio (o de mi agenda, si soy médico).
+    setFinding(true);
+    try {
+      const d = await fetch("/api/slots", { cache: "no-store" }).then((r) => r.json());
+      const first = (d.slots ?? [])[0] as
+        | { slotId: string; start: string; providerId: string; provider: string }
+        | undefined;
+      if (!first) return setToast("No hay horarios libres en las próximas semanas.");
+      const k = first.start.slice(0, 10);
+      const fs: FreeSlot = {
+        slotId: first.slotId,
+        time: first.start.slice(11, 16),
+        providerId: first.providerId,
+        providerName: first.provider,
+      };
+      if (view === "week" && mondayOf(k) === weekStart) {
+        setWprov(first.providerId);
+        pickWeekSlot(k, fs);
+      } else {
+        goDate(k, "day");
+        setSlot(fs);
+      }
+    } catch {
+      setToast("No pude buscar horarios libres.");
+    } finally {
+      setFinding(false);
+    }
+  }
+
   async function moveTo(s: FreeSlot, k: string = date) {
     if (!moving) return;
     const r = await fetch(`/api/appointments/${moving.id}`, {
@@ -301,6 +345,13 @@ export function MonthCalendar({
               </button>
             ))}
           </div>
+          <button
+            className={`${BTN_DARK} touch-lg px-3 py-1 text-[13px]`}
+            disabled={finding}
+            onClick={() => void newFromFirstFree()}
+          >
+            Nuevo turno
+          </button>
         </div>
 
         {view === "day" ? (
@@ -530,7 +581,14 @@ export function MonthCalendar({
         )}
       </div>
 
-      <aside className="flex min-h-[28rem] flex-col gap-5 border-t border-neutral-800 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+      <aside
+        className={
+          moving || slot || current
+            ? // En celular el panel queda debajo de la grilla, fuera de vista: se muestra como hoja inferior.
+              "fixed inset-x-0 bottom-0 z-40 flex max-h-[78dvh] animate-cl-in flex-col gap-5 overflow-y-auto rounded-t-[18px] border-t border-neutral-800 bg-bg px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 shadow-lg lg:static lg:z-auto lg:max-h-none lg:min-h-[28rem] lg:animate-none lg:overflow-visible lg:rounded-none lg:border-l lg:border-t-0 lg:bg-transparent lg:px-0 lg:pb-0 lg:pl-6 lg:pt-0 lg:shadow-none"
+            : "flex min-h-[28rem] flex-col gap-5 border-t border-neutral-800 pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0"
+        }
+      >
         {moving ? (
           <>
             <div className="space-y-1">
@@ -648,6 +706,17 @@ function DaySummary({
   );
 }
 
+type CatalogItem = {
+  id: string;
+  kind: string;
+  name: string;
+  amount: number;
+  providerId: string | null;
+  active: boolean;
+  durationMinutes: number | null;
+};
+const ars = (n: number) => `$${n.toLocaleString("es-AR")}`;
+
 function NewAppointment({
   date,
   slot,
@@ -660,9 +729,35 @@ function NewAppointment({
   onDone: (msg: string) => void;
 }) {
   const [patient, setPatient] = useState<PatientHit | null>(null);
-  const [reason, setReason] = useState("Control");
+  const [catalog, setCatalog] = useState<CatalogItem[] | null>(null);
+  const [itemId, setItemId] = useState("");
+  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  // Prácticas del catálogo que atiende este profesional (fijan precio y duración del turno).
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/prices", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => alive && setCatalog(d.ok ? (d.items as CatalogItem[]) : []))
+      .catch(() => alive && setCatalog([]));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const items = useMemo(
+    () =>
+      (catalog ?? []).filter(
+        (i) =>
+          i.active &&
+          (i.kind === "consulta" || i.kind === "tratamiento") &&
+          (!i.providerId || i.providerId === slot.providerId),
+      ),
+    [catalog, slot.providerId],
+  );
+  // Si el profesional cambia (otro hueco), la práctica elegida puede no servir: se vuelve a la primera.
+  const item = items.find((i) => i.id === itemId) ?? items[0] ?? null;
 
   async function book() {
     if (!patient) return;
@@ -672,15 +767,28 @@ function NewAppointment({
       const r = await fetch("/api/appointments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ slotId: slot.slotId, patientId: patient.patientId, reason: reason.trim() || undefined }),
+        body: JSON.stringify({
+          slotId: slot.slotId,
+          patientId: patient.patientId,
+          itemId: item?.id,
+          // Sin motivo escrito, el turno lleva el nombre de la práctica (o «Control» si no hay catálogo).
+          reason: reason.trim() || item?.name || "Control",
+        }),
       });
       const d = await r.json();
       if (!r.ok || !d.ok) return setError(d.error ?? "No se pudo agendar.");
       onDone(`Turno agendado: ${dayShort(date)} · ${slot.time} · ${patient.fullName}. Klavdia le confirma por WhatsApp.`);
+    } catch {
+      setError("No se pudo agendar. Revisá la conexión.");
     } finally {
       setBusy(false);
     }
   }
+
+  const chip = (on: boolean) =>
+    `rounded-full border px-2.5 py-1 text-[12px] transition-colors ${
+      on ? "border-ink bg-ink text-bg" : "border-hairline text-muted hover:border-hairline-strong hover:text-ink"
+    }`;
 
   return (
     <>
@@ -699,29 +807,46 @@ function NewAppointment({
         <p className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Paciente</p>
         <PatientPicker selected={patient} onSelect={setPatient} autoFocus />
       </div>
+      {items.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Práctica</p>
+          <div className="flex flex-wrap gap-1.5">
+            {items.map((i) => (
+              <button key={i.id} aria-pressed={item?.id === i.id} onClick={() => setItemId(i.id)} className={chip(item?.id === i.id)}>
+                {i.name} · <span className="tabular-nums">{ars(i.amount)}</span>
+                {i.durationMinutes ? ` · ${i.durationMinutes} min` : ""}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="space-y-1.5">
         <p className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Motivo</p>
         <div className="flex flex-wrap gap-1.5">
           {REASONS.map((m) => (
-            <button
-              key={m}
-              onClick={() => setReason(m)}
-              className={`rounded-full border px-2.5 py-1 text-[12px] transition-colors ${
-                reason === m ? "border-ink bg-ink text-bg" : "border-hairline text-muted hover:border-hairline-strong hover:text-ink"
-              }`}
-            >
+            <button key={m} aria-pressed={reason === m} onClick={() => setReason(m)} className={chip(reason === m)}>
               {m}
             </button>
           ))}
         </div>
-        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Otro motivo" className={FIELD} />
+        <input
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder={item ? `Opcional · si no, «${item.name}»` : "Otro motivo"}
+          aria-label="Motivo"
+          className={FIELD}
+        />
       </div>
       <span className="flex-1" />
       <button className={`${BTN_DARK} h-11 text-[14px]`} disabled={busy || !patient} onClick={book}>
         {patient ? `Agendar ${WD_LONG[parse(date).getDay()]} ${parse(date).getDate()} · ${slot.time}` : "Elegí un paciente"}
       </button>
       <p className="-mt-2 text-center text-[11px] text-muted">Klavdia le confirma al paciente por WhatsApp.</p>
-      {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[12px] text-[#c0392b]">
+          {error}
+        </p>
+      )}
     </>
   );
 }

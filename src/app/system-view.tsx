@@ -7,11 +7,12 @@ import { MonthCalendar } from "./system-calendar";
 import { PatientsPanel } from "./system-patients";
 import { PracticasPanel } from "./practicas-panel";
 import { ProviderScheduleCard } from "./schedule-editor";
-import { initials, Pill, SECTION_TITLE as SECTION_LABEL } from "./ui";
+import { BTN_PRIMARY, initials, Pill, SECTION_TITLE as SECTION_LABEL } from "./ui";
 import {
   BTN,
   BTN_DARK,
   CalRow,
+  localToday,
   CARD,
   DurationStatsCard,
   type CalRowItem,
@@ -89,7 +90,16 @@ const SECTION_TITLE: Record<SystemSection, string> = {
   consultorio: "Mi consultorio",
 };
 
-export function SystemView({ actor, section = "agenda" }: { actor: Actor; section?: SystemSection }) {
+export function SystemView({
+  actor,
+  section = "agenda",
+  onReserve,
+}: {
+  actor: Actor;
+  section?: SystemSection;
+  /** Paciente: abre el flujo de reserva (pestaña Turnos) en lugar del formulario de turno. */
+  onReserve?: () => void;
+}) {
   const [data, setData] = useState<SystemData | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [agendaMode, setAgendaMode] = useState<"calendario" | "lista">("calendario");
@@ -170,28 +180,34 @@ export function SystemView({ actor, section = "agenda" }: { actor: Actor; sectio
   if (!isStaff) {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto md:flex-row">
-        <section className="flex flex-col overflow-hidden md:min-h-0 md:flex-1">
+        <section className="flex shrink-0 flex-col md:min-h-0 md:flex-1 md:shrink md:overflow-hidden">
           <header className="flex flex-wrap items-center justify-between gap-3 px-1 pb-3 pt-2">
-            <h2 className="font-display text-[24px] font-medium leading-tight tracking-[-.01em]">{data?.calendar.title ?? "Mis turnos"}</h2>
-            {data && <NewAppointmentButton data={data} onDone={done} />}
+            <div className="min-w-0">
+              <h2 className="font-display text-[24px] font-medium leading-tight tracking-[-.01em]">{onReserve ? "Turnos" : (data?.calendar.title ?? "Mis turnos")}</h2>
+              {onReserve && <p className="mt-1 text-[13.5px] text-neutral-400">Tus turnos y un lugar para pedir uno nuevo.</p>}
+            </div>
+            {onReserve ? (
+              <button className={`${BTN_PRIMARY} h-11 w-full md:w-auto`} onClick={onReserve}>
+                Reservar un turno nuevo <span aria-hidden>→</span>
+              </button>
+            ) : (
+              data && <NewAppointmentButton data={data} onDone={done} />
+            )}
           </header>
           {flash && <p className="border-b border-neutral-800 bg-bg px-5 py-2 text-[12px] text-neutral-300">{flash}</p>}
-          <div className="flex-1 overflow-y-auto px-1 py-2">
+          <div className="px-1 py-2 md:flex-1 md:overflow-y-auto">
             {!data ? (
               <p className="text-[13px] text-muted">Cargando…</p>
             ) : (
-              <ListCalendar data={data.calendar} showProvider={false} onDone={done} />
+              <PatientTurnosList data={data.calendar} onDone={done} />
             )}
           </div>
         </section>
-        <div className="flex w-full flex-col gap-4 md:w-80">
-          {data?.role === "paciente" && (
-            <>
-              <PatientProfile p={data.profile} />
-              {data.changeRequests.length > 0 && <PatientChangeRequests items={data.changeRequests} />}
-            </>
-          )}
-        </div>
+        {data?.role === "paciente" && data.changeRequests.length > 0 && (
+          <div className="flex w-full flex-col gap-4 md:w-80">
+            <PatientChangeRequests items={data.changeRequests} />
+          </div>
+        )}
       </div>
     );
   }
@@ -250,7 +266,7 @@ export function SystemView({ actor, section = "agenda" }: { actor: Actor; sectio
           ) : data.role === "staff" && staffView === "calendario" ? (
             <MonthCalendar role={data.me.role} onDone={done} />
           ) : data.role === "staff" && staffView === "pacientes" ? (
-            <PatientsPanel onDone={done} />
+            <PatientsPanel onDone={done} canSeeNotes={data.me.role === "medico"} />
           ) : data.role === "staff" && staffView === "profesionales" && data.me.canAdmin ? (
             <ProfesionalesPanel data={data} onDone={done} />
           ) : (
@@ -298,6 +314,38 @@ function ListCalendar({
   );
 }
 
+
+/** Turnos del paciente: «Próximos» y «Anteriores», en tarjetas (diseño de la pestaña Turnos). */
+function PatientTurnosList({ data, onDone }: { data: Extract<SystemData, { role: "paciente" }>["calendar"]; onDone: (msg: string) => void }) {
+  const today = localToday();
+  const closed = new Set(["completed", "cancelled", "no-show"]);
+  const label = (date: string) => {
+    if (date === today) return "Hoy";
+    const d = new Date(`${date}T12:00:00`);
+    const wd = d.toLocaleDateString("es-AR", { weekday: "short" }).replace(".", "");
+    const mo = d.toLocaleDateString("es-AR", { month: "short" }).replace(".", "");
+    return `${wd.charAt(0).toUpperCase()}${wd.slice(1)} ${d.getDate()} ${mo}`;
+  };
+  const all = data.days.flatMap((d) => d.items.map((it) => ({ it, dayLabel: label(d.date), date: d.date })));
+  const next = all.filter((x) => !closed.has(x.it.status));
+  const prev = all.filter((x) => closed.has(x.it.status)).reverse();
+  if (all.length === 0) return <p className="text-[13px] text-muted">No hay turnos agendados.</p>;
+  const group = (title: string, items: typeof all) =>
+    items.length > 0 && (
+      <section className="flex flex-col gap-2.5">
+        <p className="text-[11px] uppercase tracking-[.08em] text-neutral-500">{title}</p>
+        {items.map((x) => (
+          <CalRow key={x.it.appointmentId} it={x.it} showProvider onDone={onDone} card={{ dayLabel: x.dayLabel }} />
+        ))}
+      </section>
+    );
+  return (
+    <div className="flex flex-col gap-5">
+      {group("Próximos", next)}
+      {group("Anteriores", prev)}
+    </div>
+  );
+}
 
 function NewAppointmentButton({ data, onDone }: { data: SystemData; onDone: (msg: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -1217,64 +1265,3 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function PatientProfile({ p }: { p: Extract<SystemData, { role: "paciente" }>["profile"] }) {
-  const dob = new Date(`${p.dateOfBirth}T12:00:00`).toLocaleDateString("es-AR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-
-  return (
-    <aside className={CARD}>
-      <h3 className="text-[14px] font-medium tracking-tight text-ink">Mi ficha</h3>
-      <div className="space-y-0.5 text-[13px]">
-        <p className="text-[15px] font-medium text-ink">{p.fullName}</p>
-        <p className="text-muted">
-          DNI {p.dni} · nació el {dob}
-        </p>
-        <p className="text-muted">{p.coverage}</p>
-        {p.phone && <p className="text-muted">{p.phone}</p>}
-        {p.email && <p className="text-muted">{p.email}</p>}
-      </div>
-
-      <Chips title="Alergias" items={p.allergies} empty="Sin alergias registradas." />
-      <Chips title="Condiciones activas" items={p.activeConditions} empty="Sin condiciones registradas." />
-
-      <div className="space-y-1.5">
-        <p className="text-[12px] font-medium uppercase tracking-wide text-muted">Medicación</p>
-        {p.medications.length === 0 && <p className="text-[12px] text-muted">Sin medicación registrada.</p>}
-        {p.medications.map((m, i) => (
-          <div key={i} className="flex items-center justify-between rounded-lg border border-hairline px-3 py-1.5">
-            <span className="text-[12px] text-ink">
-              {m.name} <span className="text-muted">{m.dose}</span>
-            </span>
-            {m.chronic && (
-              <span className="rounded-full bg-neutral-900 px-2 py-0.5 text-[10px] font-medium text-muted">crónica</span>
-            )}
-          </div>
-        ))}
-      </div>
-
-      <Chips title="Consultorios" items={p.orgs} empty="—" />
-    </aside>
-  );
-}
-
-function Chips({ title, items, empty }: { title: string; items: string[]; empty: string }) {
-  return (
-    <div className="space-y-1.5">
-      <p className="text-[12px] font-medium uppercase tracking-wide text-muted">{title}</p>
-      {items.length === 0 ? (
-        <p className="text-[12px] text-muted">{empty}</p>
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          {items.map((it, i) => (
-            <span key={i} className="rounded-full border border-hairline px-2.5 py-1 text-[12px] text-ink">
-              {it}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}

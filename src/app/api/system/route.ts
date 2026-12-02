@@ -1,5 +1,5 @@
 import { actorFromRequest } from "@/lib/auth/actor";
-import { DEMO_TODAY } from "@/lib/domain/clock";
+import { todayIso } from "@/lib/domain/clock";
 import {
   getAppointmentsForPatient,
   getOrganization,
@@ -18,7 +18,7 @@ import { changeRequestView, manageFlags } from "@/lib/domain/appointment-view";
 function dayLabel(date: string): string {
   const d = new Date(`${date}T12:00:00`);
   const s = d.toLocaleDateString("es-AR", { weekday: "long", day: "2-digit", month: "2-digit" });
-  return date === DEMO_TODAY ? `Hoy · ${s}` : s;
+  return date === todayIso() ? `Hoy · ${s}` : s;
 }
 
 function groupByDate<T>(rows: { date: string; item: T }[]): { date: string; label: string; items: T[] }[] {
@@ -46,9 +46,14 @@ export async function GET(req: Request) {
 
     const orgIds = actor.orgs.map((o) => o.id);
     const multiOrg = actor.orgs.length > 1;
-    const appts = (await getAppointmentsForPatient(actor.patientId, orgIds)).filter(
-      (a) => a.start.slice(0, 10) >= DEMO_TODAY && a.status !== "cancelled",
-    );
+    const mine = (await getAppointmentsForPatient(actor.patientId, orgIds)).filter((a) => a.status !== "cancelled");
+    // Próximos (todos) + los últimos 5 ya atendidos, para la sección «Anteriores» de la pestaña Turnos.
+    const upcoming = mine.filter((a) => a.start.slice(0, 10) >= todayIso());
+    const past = mine
+      .filter((a) => a.start.slice(0, 10) < todayIso() && a.status === "completed")
+      .sort((x, y) => y.start.localeCompare(x.start))
+      .slice(0, 5);
+    const appts = [...past, ...upcoming];
     const rows = await Promise.all(
       appts.map(async (a) => {
         const prov = await getProvider(a.providerId);
@@ -110,7 +115,7 @@ export async function GET(req: Request) {
         : [],
     myProviderId ? getProviderSettings(myProviderId) : null,
   ]);
-  const staffAppts = allAppts.filter((a) => a.start.slice(0, 10) >= DEMO_TODAY);
+  const staffAppts = allAppts.filter((a) => a.start.slice(0, 10) >= todayIso());
   // Todo en bloque: una consulta por tipo de dato en vez de varias por turno.
   const [patients, providerNames, settings] = await Promise.all([
     getPatientNames(staffAppts.map((a) => a.patientId)),

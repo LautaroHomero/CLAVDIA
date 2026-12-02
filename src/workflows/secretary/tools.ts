@@ -69,7 +69,7 @@ import {
   stockOverview,
 } from "@/lib/domain/stock";
 import { postText as postSlackText } from "@/lib/slack/client";
-import { DEMO_TODAY, DEMO_TOMORROW, isStaleStart, shiftIso } from "@/lib/domain/clock";
+import { todayIso, tomorrowIso, isStaleStart, shiftIso } from "@/lib/domain/clock";
 import { sendPushToPatient } from "@/lib/notify/push";
 import type { Actor, OrgRef, Role } from "@/lib/domain/types";
 import { requestHuman } from "./request-human";
@@ -446,7 +446,7 @@ async function availableSlotsStep(
     }),
   );
   return {
-    today: DEMO_TODAY,
+    today: todayIso(),
     organization: org?.name,
     count: slots.length,
     slots: slotViews,
@@ -487,8 +487,8 @@ async function myAgendaStep({ date }: { date?: string }, ctx: ToolCtx) {
     }),
   );
   return {
-    today: DEMO_TODAY,
-    tomorrow: DEMO_TOMORROW,
+    today: todayIso(),
+    tomorrow: tomorrowIso(),
     organization: actorOf(ctx)?.activeOrg?.name,
     queriedDate: date ?? "todas las fechas",
     count: appts.length,
@@ -926,7 +926,7 @@ async function dailyReportStep({ date, provider }: { date?: string; provider?: s
   "use step";
   const orgId = staffOrgId(ctx);
   if (!orgId) return { ok: false, error: "Sin organización activa." };
-  const day = date?.trim() || DEMO_TODAY;
+  const day = date?.trim() || todayIso();
   const actor = actorOf(ctx);
   let providerId: string | undefined;
   if (actor?.role === "medico") providerId = staffProviderId(ctx);
@@ -954,7 +954,7 @@ async function closeDayStep({ date }: { date?: string }, ctx: ToolCtx) {
   }
   const orgId = staffOrgId(ctx);
   if (!orgId) return { ok: false, error: "Sin organización activa." };
-  const day = date?.trim() || DEMO_TODAY;
+  const day = date?.trim() || todayIso();
   const by = actorOf(ctx)?.name ?? "Recepción";
   const orgName = actorOf(ctx)?.activeOrg?.name ?? "el consultorio";
   const clinic = await buildDayReport(orgId, day);
@@ -1009,10 +1009,10 @@ async function warnDelayStep(
     return { ok: false, error: "Esta herramienta es para el profesional (se demora en su consulta)." };
   }
   const extra = Math.max(5, Math.round(extraMinutes ?? 15));
-  const agenda = await providerAgenda(providerId, DEMO_TODAY);
+  const agenda = await providerAgenda(providerId, todayIso());
   const pending = [...(agenda.next ? [agenda.next] : []), ...agenda.upcoming];
   // Turnos cuyo horario ya pasó y siguen "programados": nadie los cerró, no tiene sentido avisarles.
-  const waiting = pending.filter((e) => !isStaleStart(`${DEMO_TODAY}T${e.scheduled}:00`));
+  const waiting = pending.filter((e) => !isStaleStart(`${todayIso()}T${e.scheduled}:00`));
   if (waiting.length === 0) {
     return {
       ok: true,
@@ -1031,7 +1031,7 @@ async function warnDelayStep(
       `El/la profesional se está demorando${because}. Tu turno de las ${e.scheduled} ` +
       `podría correrse ~${extra} min (estimado ~${est}). Te confirmamos apenas se libere; ` +
       `si preferís, podés venir más tarde.`;
-    await replacePatientNotice(orgId, e.appointmentId, e.patientId, DEMO_TODAY, msg);
+    await replacePatientNotice(orgId, e.appointmentId, e.patientId, todayIso(), msg);
     // Push al celular del paciente (si tiene los avisos activados).
     await sendPushToPatient(e.patientId, {
       title: `Demora de ~${extra} min`,
@@ -1045,9 +1045,9 @@ async function warnDelayStep(
   // Se parte de lo que ocurra DESPUÉS: el reloj de la agenda o, si está atrás (p. ej. quedó de una consulta
   // anterior), la hora programada del primero que espera. Si no, la demora se sumaría lejos de su turno
   // y el paciente vería su hora sin cambios.
-  const clockNow = await getClinicClock(providerId, DEMO_TODAY);
-  const firstStart = `${DEMO_TODAY}T${waiting[0].scheduled}:00`;
-  await setClinicClock(providerId, DEMO_TODAY, shiftIso(clockNow > firstStart ? clockNow : firstStart, extra));
+  const clockNow = await getClinicClock(providerId, todayIso());
+  const firstStart = `${todayIso()}T${waiting[0].scheduled}:00`;
+  await setClinicClock(providerId, todayIso(), shiftIso(clockNow > firstStart ? clockNow : firstStart, extra));
   return { ok: true, extraMinutes: extra, avisosEnviados: out };
 }
 
@@ -1057,7 +1057,7 @@ async function nextPatientStep(_input: unknown, ctx: ToolCtx) {
   const providerId = staffProviderId(ctx);
   if (!orgId || !providerId) return { ok: false, error: "Esta herramienta es para el profesional." };
 
-  const agenda = await providerAgenda(providerId, DEMO_TODAY);
+  const agenda = await providerAgenda(providerId, todayIso());
   const target = agenda.inAttention ?? agenda.next;
   if (!target) {
     return { ok: true, message: "No quedan pacientes en la agenda de hoy.", agenda: agendaSummary(agenda) };
@@ -1085,7 +1085,7 @@ async function startAttentionStep({ appointmentId }: { appointmentId?: string },
   const a = appointmentId
     ? await getAppointment(appointmentId)
     : provId
-      ? await nextScheduledAppointment(provId, DEMO_TODAY)
+      ? await nextScheduledAppointment(provId, todayIso())
       : undefined;
   if (!a) return { ok: false, error: "No encontré el turno a iniciar." };
   if (provId && a.providerId !== provId) return { ok: false, error: "Ese turno no es de tu agenda." };
@@ -1094,7 +1094,7 @@ async function startAttentionStep({ appointmentId }: { appointmentId?: string },
     const notified = await refreshWaitingNotices(a.organizationId, a.providerId);
     const [patient, agenda] = await Promise.all([
       getPatient(started.patientId),
-      providerAgenda(a.providerId, DEMO_TODAY),
+      providerAgenda(a.providerId, todayIso()),
     ]);
     return {
       ok: true,
@@ -1116,7 +1116,7 @@ async function finishAttentionStep(
   const a = appointmentId
     ? await getAppointment(appointmentId)
     : provId
-      ? await inProgressAppointment(provId, DEMO_TODAY)
+      ? await inProgressAppointment(provId, todayIso())
       : undefined;
   if (!a) return { ok: false, error: "No hay ninguna atención en curso para cerrar." };
   if (provId && a.providerId !== provId) return { ok: false, error: "Ese turno no es de tu agenda." };
@@ -1124,7 +1124,7 @@ async function finishAttentionStep(
     await finishAttention(a.id, actualMinutes);
     const notified = await refreshWaitingNotices(a.organizationId, a.providerId);
     const [agenda, patient] = await Promise.all([
-      providerAgenda(a.providerId, DEMO_TODAY),
+      providerAgenda(a.providerId, todayIso()),
       getPatient(a.patientId),
     ]);
     return {
@@ -1148,16 +1148,16 @@ async function myVisitStatusStep(_input: unknown, ctx: ToolCtx) {
   if (actor?.role !== "paciente" || !actor.patientId) {
     return { ok: false, error: "Esta herramienta es para el paciente." };
   }
-  const appt = await patientNextAppointment(actor.patientId, DEMO_TODAY, patientOrgIds(ctx));
-  const noticesRaw = await listPatientNotices(actor.patientId, DEMO_TODAY);
+  const appt = await patientNextAppointment(actor.patientId, todayIso(), patientOrgIds(ctx));
+  const noticesRaw = await listPatientNotices(actor.patientId, todayIso());
   const notices = noticesRaw.map((n) => n.message);
   if (!appt) return { ok: true, tenesTurnoHoy: false, avisos: notices };
 
-  const agenda = await providerAgenda(appt.providerId, DEMO_TODAY);
+  const agenda = await providerAgenda(appt.providerId, todayIso());
   const entry =
     [agenda.inAttention, agenda.next, ...agenda.upcoming].find((e) => e?.appointmentId === appt.id) ?? null;
   const [earlier, org] = await Promise.all([
-    entry ? earlierOpeningToday(appt.providerId, DEMO_TODAY, entry.estimated) : Promise.resolve(undefined),
+    entry ? earlierOpeningToday(appt.providerId, todayIso(), entry.estimated) : Promise.resolve(undefined),
     getOrganization(appt.organizationId),
   ]);
   return {
@@ -1181,13 +1181,13 @@ async function changeMyVisitTimeStep({ direction }: { direction: "later" | "earl
   if (actor?.role !== "paciente" || !actor.patientId) {
     return { ok: false, error: "Esta herramienta es para el paciente." };
   }
-  const appt = await patientNextAppointment(actor.patientId, DEMO_TODAY, patientOrgIds(ctx));
+  const appt = await patientNextAppointment(actor.patientId, todayIso(), patientOrgIds(ctx));
   if (!appt) return { ok: false, error: "No tenés un turno hoy." };
-  const agenda = await providerAgenda(appt.providerId, DEMO_TODAY);
+  const agenda = await providerAgenda(appt.providerId, todayIso());
   const entry = [agenda.next, ...agenda.upcoming].find((e) => e?.appointmentId === appt.id) ?? null;
 
   if (direction === "later") {
-    const notices = await listPatientNotices(actor.patientId, DEMO_TODAY);
+    const notices = await listPatientNotices(actor.patientId, todayIso());
     for (const n of notices) await resolvePatientNotice(n.id);
     return {
       ok: true,
@@ -1198,7 +1198,7 @@ async function changeMyVisitTimeStep({ direction }: { direction: "later" | "earl
 
   const opening = await earlierOpeningToday(
     appt.providerId,
-    DEMO_TODAY,
+    todayIso(),
     entry?.estimated ?? entry?.scheduled ?? "23:59",
   );
   if (!opening) return { ok: true, accion: "sin-lugar-antes", mensaje: "Por ahora no hay lugar para adelantarte." };
@@ -1210,7 +1210,7 @@ async function changeMyVisitTimeStep({ direction }: { direction: "later" | "earl
     reason: appt.reason,
   });
   await setAppointmentPrice(moved.id, appt.price || (await priceForReason(moved.providerId, appt.reason)));
-  const notices = await listPatientNotices(actor.patientId, DEMO_TODAY);
+  const notices = await listPatientNotices(actor.patientId, todayIso());
   for (const n of notices) await resolvePatientNotice(n.id);
   return {
     ok: true,

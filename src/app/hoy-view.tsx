@@ -116,7 +116,9 @@ function RecepcionHoy({
             return (
               <div
                 key={it.id}
-                className={`cl-row cl-stagger grid grid-cols-[56px_minmax(0,1fr)] items-baseline gap-x-4 border-b border-neutral-800 py-3.5 sm:grid-cols-[56px_minmax(0,1fr)_auto] ${
+                className={`cl-row cl-stagger grid grid-cols-[56px_minmax(0,1fr)] items-baseline gap-x-4 border-b border-neutral-800 py-3.5 ${
+                  it.actions.length > 0 ? "sm:grid-cols-[56px_minmax(0,1fr)_auto_auto]" : "sm:grid-cols-[56px_minmax(0,1fr)_auto]"
+                } ${
                   it.tone === "live" ? "-mx-3 rounded-lg bg-surface px-3" : ""
                 }`}
                 style={{ "--i": Math.min(idx, 12) + 2 } as React.CSSProperties}
@@ -129,11 +131,13 @@ function RecepcionHoy({
                   <span className={`truncate text-[15px] ${it.tone === "done" ? "text-neutral-500" : ""}`}>{who}</span>
                   {doc && <span className="truncate text-[12.5px] text-neutral-500">{doc}</span>}
                 </span>
-                <span className={`col-start-2 mt-1 text-[12.5px] leading-snug sm:col-start-3 sm:mt-0 sm:max-w-[9.5rem] sm:text-right ${it.tone === "live" ? "text-fg" : "text-neutral-400"}`}>
+                <span className={`col-start-2 mt-1 text-[12.5px] leading-snug sm:col-start-3 sm:mt-0 sm:max-w-[15rem] sm:text-right ${it.tone === "live" ? "text-fg" : "text-neutral-400"}`}>
                   {it.tone === "live" && it.startedAt ? (
                     <span className="inline-flex items-center gap-2">
                       <Pulse />
-                      En consulta · <Elapsed startedAt={it.startedAt} />
+                      <span>
+                        En consulta · <Elapsed startedAt={it.startedAt} />
+                      </span>
                     </span>
                   ) : it.tone === "wait" ? (
                     <span className="font-medium text-fg">
@@ -146,7 +150,7 @@ function RecepcionHoy({
                   )}
                 </span>
                 {it.actions.length > 0 && (
-                  <div className="col-span-2 mt-2.5 flex justify-end sm:col-span-3">
+                  <div className="col-span-2 mt-2.5 flex justify-end sm:col-span-1 sm:col-start-4 sm:row-start-1 sm:mt-0 sm:self-center">
                     <FlowActions
                       id={it.id}
                       who={who}

@@ -27,5 +27,5 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   }
   const r = await draftNote(own.c, segments, Number(body.durationSeconds) || 0);
   if (!r.ok) return Response.json({ error: r.error }, { status: r.status });
-  return Response.json({ transcript: r.transcript, note: r.note, proposals: r.proposals });
+  return Response.json({ transcript: r.transcript, note: r.note, proposals: r.proposals, notice: r.notice });
 }

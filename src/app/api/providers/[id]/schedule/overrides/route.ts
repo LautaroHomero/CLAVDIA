@@ -1,6 +1,6 @@
 import { actorFromRequest } from "@/lib/auth/actor";
 import { getProvider, listScheduleOverrides } from "@/lib/db/repo";
-import { DEMO_TODAY } from "@/lib/domain/clock";
+import { todayIso } from "@/lib/domain/clock";
 import { DEFAULT_WINDOW_DAYS } from "@/lib/db/slots";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -24,8 +24,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   }
 
   const url = new URL(req.url);
-  const from = url.searchParams.get("from") ?? DEMO_TODAY;
-  const to = url.searchParams.get("to") ?? addDaysStr(DEMO_TODAY, DEFAULT_WINDOW_DAYS);
+  const from = url.searchParams.get("from") ?? todayIso();
+  const to = url.searchParams.get("to") ?? addDaysStr(todayIso(), DEFAULT_WINDOW_DAYS);
 
   const overrides = await listScheduleOverrides(providerId, { from, to });
   return Response.json({ ok: true, overrides });

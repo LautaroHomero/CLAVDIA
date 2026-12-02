@@ -29,7 +29,7 @@ import {
 } from "@/lib/db/repo";
 import { getNotifier } from "@/lib/notify";
 import type { Actor } from "./types";
-import { DEMO_TODAY, realNowIso } from "./clock";
+import { localIsoOf, todayIso, realNowIso } from "./clock";
 import { bookAppointment, refreshWaitingNotices } from "./scheduling";
 
 /*
@@ -70,7 +70,7 @@ export type Result<T> = ({ ok: true } & T) | { ok: false; error: string; status:
 
 function ageFrom(dob: string): number {
   const b = new Date(`${dob}T00:00:00`);
-  const n = new Date(`${DEMO_TODAY}T00:00:00`);
+  const n = new Date(`${todayIso()}T00:00:00`);
   let a = n.getFullYear() - b.getFullYear();
   if (n.getMonth() < b.getMonth() || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate())) a--;
   return a;
@@ -158,7 +158,7 @@ export async function openConsultation(
     if (!(await patientInOrg(args.patientId, org.id)))
       return { ok: false, error: "Ese paciente no está en este consultorio.", status: 404 };
     // Si tiene turno hoy con este profesional, la consulta va sobre ese turno.
-    const today = await todaysAppointmentFor(org.providerId, args.patientId, DEMO_TODAY);
+    const today = await todaysAppointmentFor(org.providerId, args.patientId, todayIso());
     if (today) return openConsultation(actor, { appointmentId: today.id });
     const c = await createConsultation({
       organizationId: org.id,
@@ -201,11 +201,6 @@ function scribeInstructions(): string {
   return readFileSync(join(process.cwd(), "src/lib/agent/scribe.md"), "utf8");
 }
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
-/** Hora local `YYYY-MM-DDThh:mm:00`, el formato de `appointments.start`. */
-const toLocalIso = (d: Date) =>
-  `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:00`;
-
 const addDays = (date: string, n: number) => {
   const d = new Date(`${date}T12:00:00`);
   d.setDate(d.getDate() + n);
@@ -225,7 +220,7 @@ export async function draftNote(
   c: ConsultationRow,
   segments: ScribeSegment[],
   durationSeconds: number,
-): Promise<Result<{ transcript: TranscriptSegment[]; note: ClinicalNote; proposals: Proposal[] }>> {
+): Promise<Result<{ transcript: TranscriptSegment[]; note: ClinicalNote; proposals: Proposal[]; notice?: string }>> {
   if (c.status !== "draft") return { ok: false, error: "La consulta ya está firmada.", status: 409 };
   const clean = segments.map((s) => ({ ...s, text: s.text.trim() })).filter((s) => s.text).slice(0, 600);
   if (!clean.length) return { ok: false, error: "No hay transcripción.", status: 400 };
@@ -240,6 +235,25 @@ export async function draftNote(
       `Antecedentes: ${patient.activeConditions.join(", ") || "no registra"}.\n` +
       `Medicación crónica: ${patient.medications.filter((m) => m.chronic).map((m) => `${m.name} ${m.dose}`).join("; ") || "no registra"}.`
     : "";
+
+  // Sin IA (clave inválida, sin red, sin crédito, el modelo declina): la consulta no se pierde.
+  // Queda la transcripción y una nota con lo dictado para que el médico la complete a mano.
+  const withoutAI = async (reason: string) => {
+    let who: "medico" | "paciente" = "medico";
+    const transcript: TranscriptSegment[] = clean.map((seg, i) => {
+      if (i > 0 && (seg.gapMs ?? 0) >= 1500) who = who === "medico" ? "paciente" : "medico"; // una pausa larga suele ser cambio de voz
+      return { speaker: who, text: seg.text };
+    });
+    const note: ClinicalNote = { motivo: "", subjetivo: clean.map((s) => s.text).join(" "), examen: "", plan: "" };
+    await saveConsultationDraft(c.id, { transcript, note, proposals: [], durationSeconds });
+    return {
+      ok: true as const,
+      transcript,
+      note,
+      proposals: [] as Proposal[],
+      notice: `${reason} Dejé lo dictado en la nota para que la completes a mano; no hay recetas ni órdenes sugeridas.`,
+    };
+  };
 
   let out: z.infer<typeof ScribeSchema>;
   try {
@@ -269,12 +283,16 @@ export async function draftNote(
       output_config: { effort: "medium", format: betaZodOutputFormat(ScribeSchema) },
     });
     if (res.stop_reason === "refusal" || !res.parsed_output) {
-      return { ok: false, error: "No se pudo redactar la nota con esta transcripción.", status: 422 };
+      return withoutAI("La IA no pudo redactar la nota con esta transcripción.");
     }
     out = res.parsed_output;
   } catch (err) {
     console.error("[consulta] scribe error:", err instanceof Anthropic.APIError ? `${err.status} ${err.message}` : err);
-    return { ok: false, error: "No se pudo redactar la nota. Probá de nuevo.", status: 502 };
+    return withoutAI(
+      err instanceof Anthropic.APIError && err.status === 401
+        ? "La IA no está disponible (la clave ANTHROPIC_API_KEY no es válida)."
+        : "La IA no está disponible en este momento.",
+    );
   }
 
   const transcript: TranscriptSegment[] = clean.map((seg, i) => ({ speaker: out.speakers[i] ?? "?", text: seg.text }));
@@ -304,7 +322,7 @@ export async function draftNote(
     });
   }
   if (out.followUp) {
-    const target = addDays(DEMO_TODAY, Math.max(1, out.followUp.inDays));
+    const target = addDays(todayIso(), Math.max(1, out.followUp.inDays));
     const slot = await firstOpenSlotFrom(c.organizationId, c.providerId, target);
     const provider = await getProvider(c.providerId);
     proposals.push({
@@ -414,7 +432,7 @@ export async function signConsultation(
       done.push("Atención cerrada en la agenda");
     }
   } else {
-    const startedAt = toLocalIso(new Date(c.createdAt));
+    const startedAt = localIsoOf(c.createdAt);
     const endedAt = realNowIso();
     await recordWalkInAttention({
       organizationId: c.organizationId,

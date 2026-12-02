@@ -10,7 +10,7 @@ import {
   listProviders,
   providerAgenda,
 } from "@/lib/db/repo";
-import { DEMO_TODAY } from "@/lib/domain/clock";
+import { todayIso } from "@/lib/domain/clock";
 import { manageFlags } from "@/lib/domain/appointment-view";
 import type { Actor } from "@/lib/domain/types";
 
@@ -56,15 +56,15 @@ export async function GET(req: Request) {
     return Response.json({ error: providerId.error }, { status: 400 });
   }
 
-  const date = url.searchParams.get("date");
-  if (date) {
+  const oid: string = orgId, act: Actor = actor, pid: string | undefined = providerId;
+  async function dayPayload(date: string) {
     const [apptRows, slotRows] = await Promise.all([
-      listAppointments(orgId, { providerId, date }),
-      listOpenSlots(orgId, { providerId, date }),
+      listAppointments(oid, { providerId: pid, date }),
+      listOpenSlots(oid, { providerId: pid, date }),
     ]);
     // Hoy: hora estimada y demora de cada turno pendiente (la agenda corrida por una demora).
     const agendas = new Map<string, Awaited<ReturnType<typeof providerAgenda>>>();
-    if (date === DEMO_TODAY) {
+    if (date === todayIso()) {
       const list = await Promise.all(
         [...new Set(apptRows.map((a) => a.providerId))].map(async (pid) => [pid, await providerAgenda(pid, date)] as const),
       );
@@ -94,7 +94,7 @@ export async function GET(req: Request) {
           status: a.status,
           providerId: a.providerId,
           providerName: provider?.name ?? a.providerId,
-          manage: await manageFlags(actor, a, settings.get(a.providerId)),
+          manage: await manageFlags(act, a, settings.get(a.providerId)),
         };
       }),
     );
@@ -105,7 +105,17 @@ export async function GET(req: Request) {
       providerId: s.providerId,
       providerName: provNames.get(s.providerId) ?? s.providerId,
     }));
-    return Response.json({ date, appointments: appts, freeSlots });
+    return { date, appointments: appts, freeSlots };
+  }
+
+  const date = url.searchParams.get("date");
+  if (date) return Response.json(await dayPayload(date));
+
+  // Varios días en un solo pedido (la vista Semana): se arman en paralelo, sin 7 viajes al servidor.
+  const dates = (url.searchParams.get("dates") ?? "").split(",").filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 7);
+  if (dates.length) {
+    const list = await Promise.all(dates.map(async (d) => [d, await dayPayload(d)] as const));
+    return Response.json({ days: Object.fromEntries(list) });
   }
 
   const from = url.searchParams.get("from");

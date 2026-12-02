@@ -24,12 +24,11 @@ import type {
   StaffRole,
   User,
 } from "@/lib/domain/types";
-import { DEMO_TODAY, STALE_APPOINTMENT_MINUTES, demoHalfHourFloor, realNowIso, shiftIso } from "@/lib/domain/clock";
+import { todayIso, STALE_APPOINTMENT_MINUTES, demoHalfHourFloor, realNowIso, shiftIso } from "@/lib/domain/clock";
 import { catalogPriceForReason, upsertProviderCatalogPrice } from "./billing-repo";
 import { getSql } from "./connection";
 import { DEFAULT_SLOT_MINUTES, DEFAULT_WINDOW_DAYS, MIN_WINDOW_DAYS, desiredSlots, validateWindows } from "./slots";
 
-const TODAY = DEMO_TODAY;
 type Row = Record<string, unknown>;
 const uid = (p: string) => `${p}_${randomUUID().slice(0, 8)}`;
 
@@ -802,10 +801,12 @@ export async function regenerateProviderSlots(
   organizationId: string,
   opts: { fromDate?: string; nowIso?: string; days?: number } = {},
 ): Promise<{ created: number; removed: number; conflicts: number }> {
-  const fromDate = opts.fromDate ?? TODAY;
+  const fromDate = opts.fromDate ?? todayIso();
   const nowIso = opts.nowIso ?? demoHalfHourFloor();
   const days = opts.days ?? DEFAULT_WINDOW_DAYS;
   const toDateExclusive = addDaysStr(fromDate, days);
+  // Cambió el horario de este profesional: que el próximo pedido vuelva a reconciliar.
+  for (const k of dateCheckedAt.keys()) if (k.startsWith(providerId + "|")) dateCheckedAt.delete(k);
 
   const [rules, overrides] = await Promise.all([
     listWeeklyScheduleRules(providerId),
@@ -834,7 +835,8 @@ export async function regenerateProviderSlots(
   const toDelete = existing.filter((r) => !Boolean(r.taken) && !desiredIds.has(r.id as string)).map((r) => r.id as string);
   const conflicts = existing.filter((r) => Boolean(r.taken) && !scheduleIds.has(r.id as string)).length;
 
-  await sql.begin(async (tx) => {
+  // Lo normal es que no haya nada que cambiar: sin transacción (BEGIN/COMMIT son dos viajes a la base).
+  if (toDelete.length > 0 || toInsert.length > 0) await sql.begin(async (tx) => {
     if (toDelete.length > 0) await tx`DELETE FROM slots WHERE id = ANY(${toDelete})`;
     if (toInsert.length > 0) {
       const rows = toInsert.map((s) => ({
@@ -1107,7 +1109,7 @@ export async function addMedication(args: {
   await getSql()`
     INSERT INTO medications (id, patient_id, name, dose, last_prescribed, chronic)
     VALUES (${id}, ${args.patientId}, ${args.name.trim()}, ${args.dose.trim()},
-            ${args.lastPrescribed?.trim() || DEMO_TODAY}, ${args.chronic ? 1 : 0})`;
+            ${args.lastPrescribed?.trim() || todayIso()}, ${args.chronic ? 1 : 0})`;
   return (await getMedication(id))!;
 }
 
@@ -1183,7 +1185,7 @@ export async function getUpcomingAppointments(
   orgIds?: string[],
 ): Promise<Appointment[]> {
   return (await getAppointmentsForPatient(patientId, orgIds)).filter(
-    (a) => a.status === "scheduled" && a.start >= TODAY,
+    (a) => a.status === "scheduled" && a.start >= todayIso(),
   );
 }
 
@@ -1243,6 +1245,7 @@ const windowCheckedAt = new Map<string, number>();
  * menos de `MIN_WINDOW_DAYS` generados, se vuelve a rodar la ventana desde hoy.
  * Throttled en memoria (una verificación por profesional cada 10 min).
  */
+const dateCheckedAt = new Map<string, number>();
 export async function ensureSlotWindow(orgId: string, providerId?: string, date?: string): Promise<void> {
   const sql = getSql();
   const providers = (await sql`
@@ -1252,27 +1255,39 @@ export async function ensureSlotWindow(orgId: string, providerId?: string, date?
   const nowIso = realNowIso();
   const today = nowIso.slice(0, 10);
   const threshold = addDaysStr(today, MIN_WINDOW_DAYS) + "T00:00:00";
-  for (const p of providers) {
-    const id = p.id as string;
-    // Fecha puntual (sin importar cuán lejos): se reconcilia ese día contra el
-    // horario configurado en cada consulta — es barato (un día) y evita
-    // datos viejos tras editar el horario. Así la disponibilidad no tiene tope.
-    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= today) {
-      await regenerateProviderSlots(id, p.organization_id as string, {
-        fromDate: date,
-        nowIso: date === today ? nowIso : date + "T00:00:00",
-        days: 1,
-      });
-      continue;
-    }
-    const last = windowCheckedAt.get(id) ?? 0;
-    if (Date.now() - last < 10 * 60_000) continue;
-    windowCheckedAt.set(id, Date.now());
-    const [r] = (await sql`SELECT max(start) AS last FROM slots WHERE provider_id = ${id}`) as unknown as Row[];
-    if (r?.last && (r.last as string) >= threshold) continue;
-    // Sin horario configurado (ningún slot nunca) también se intenta: no hace daño si no hay reglas.
-    await regenerateProviderSlots(id, p.organization_id as string, { fromDate: today, nowIso });
-  }
+  // Un profesional no depende de otro: se reconcilian en paralelo (antes, uno tras otro).
+  await Promise.all(
+    providers.map(async (p) => {
+      const id = p.id as string;
+      try {
+        // Fecha puntual (sin importar cuán lejos): se reconcilia ese día contra el
+        // horario configurado en cada consulta — es barato (un día) y evita
+        // datos viejos tras editar el horario. Así la disponibilidad no tiene tope.
+        if (date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= today) {
+          // Ya reconciliado hace menos de un minuto (la agenda pide el mismo día varias veces seguidas).
+          const key = id + "|" + date;
+          if (Date.now() - (dateCheckedAt.get(key) ?? 0) < 60_000) return;
+          await regenerateProviderSlots(id, p.organization_id as string, {
+            fromDate: date,
+            nowIso: date === today ? nowIso : date + "T00:00:00",
+            days: 1,
+          });
+          dateCheckedAt.set(key, Date.now());
+          return;
+        }
+        const last = windowCheckedAt.get(id) ?? 0;
+        if (Date.now() - last < 10 * 60_000) return;
+        windowCheckedAt.set(id, Date.now());
+        const [r] = (await sql`SELECT max(start) AS last FROM slots WHERE provider_id = ${id}`) as unknown as Row[];
+        if (r?.last && (r.last as string) >= threshold) return;
+        // Sin horario configurado (ningún slot nunca) también se intenta: no hace daño si no hay reglas.
+        await regenerateProviderSlots(id, p.organization_id as string, { fromDate: today, nowIso });
+      } catch (e) {
+        // Dos pedidos a la vez regenerando el mismo día: el otro ya lo dejó hecho.
+        if ((e as { code?: string }).code !== "23505") throw e;
+      }
+    }),
+  );
 }
 
 export async function listOpenSlots(
@@ -2037,6 +2052,20 @@ export async function createConsultation(args: {
 export async function getConsultation(id: string): Promise<ConsultationRow | undefined> {
   const [r] = (await getSql()`SELECT * FROM consultations WHERE id = ${id}`) as unknown as Row[];
   return r ? toConsultation(r) : undefined;
+}
+
+/** Consultas firmadas de un paciente en un consultorio, hechas por un profesional (historia clínica). Más recientes primero. */
+export async function listSignedConsultationsForPatient(
+  patientId: string,
+  orgId: string,
+  providerId: string,
+): Promise<ConsultationRow[]> {
+  const rows = (await getSql()`
+    SELECT * FROM consultations
+    WHERE patient_id = ${patientId} AND organization_id = ${orgId} AND provider_id = ${providerId} AND status = 'signed'
+    ORDER BY COALESCE(signed_at, created_at) DESC
+    LIMIT 200`) as unknown as Row[];
+  return rows.map(toConsultation);
 }
 
 /** El borrador abierto de un turno (para retomar si se recarga la página). */

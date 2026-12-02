@@ -1,6 +1,7 @@
 import { authorizedCronRequest } from "@/lib/auth/cron";
 import { appointmentsNeedingReminder, markReminderSent } from "@/lib/db/repo";
 import { notifyAppointmentReminder } from "@/lib/domain/appointment-notifications";
+import { localIsoOf } from "@/lib/domain/clock";
 
 // Always recompute the window at request time — never cache/prerender this.
 export const dynamic = "force-dynamic";
@@ -8,10 +9,6 @@ export const dynamic = "force-dynamic";
 /** How far ahead of a turno's start we consider it "due" for a reminder. */
 const REMINDER_LEAD_HOURS = 24;
 
-const pad = (n: number) => String(n).padStart(2, "0");
-/** Local naive `YYYY-MM-DDThh:mm:ss`, matching how `appointments.start` is stored. */
-const localIso = (d: Date) =>
-  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 
 /**
  * Turno reminders, meant to be hit periodically by an external cron (see
@@ -31,7 +28,7 @@ export async function GET(req: Request) {
 
   const now = new Date();
   const windowEnd = new Date(now.getTime() + REMINDER_LEAD_HOURS * 3_600_000);
-  const due = await appointmentsNeedingReminder(localIso(now), localIso(windowEnd));
+  const due = await appointmentsNeedingReminder(localIsoOf(now), localIsoOf(windowEnd));
 
   for (const appointment of due) {
     await notifyAppointmentReminder(appointment);

@@ -1,10 +1,20 @@
 import { actorFromRequest } from "@/lib/auth/actor";
 import { listBookableItems } from "@/lib/db/billing-repo";
-import { listOpenSlotsByProvider, listOrganizations, listProviders, providerBookingOverrides } from "@/lib/db/repo";
+import {
+  getAppointmentsForPatient,
+  getOrganization,
+  listOpenSlotsByProvider,
+  listOrganizations,
+  listProviders,
+  providerBookingOverrides,
+} from "@/lib/db/repo";
+import { todayIso } from "@/lib/domain/clock";
 import { effectivePatientBooking } from "@/lib/domain/booking-policy";
 
 const MAX_ORGS = 20;
 const SLOTS_PER_PROVIDER = 5;
+// Con un consultorio elegido se traen horarios de varios días para armar la tira de días.
+const SLOTS_PER_PROVIDER_ORG = 60;
 
 const norm = (s: string) =>
   s.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -12,6 +22,9 @@ const norm = (s: string) =>
 /**
  * Búsqueda del paciente: ¿dónde y cuándo puedo hacerme esta práctica / ver a esta especialidad?
  * `?item=` (nombre de la práctica) `&specialty=` `&city=` `&date=YYYY-MM-DD`.
+ * `?mine=1` devuelve solo los consultorios del paciente (con su último turno), sin horarios.
+ * `?organizationId=` limita la búsqueda a ese consultorio (misma política de reserva).
+ * `?directory=1&q=` lista consultorios con reserva abierta (nombre, zona o especialidad), sin horarios.
  *
  * Solo recorre consultorios con la reserva por pacientes habilitada, y dentro de ellos solo
  * profesionales y prácticas que el paciente puede reservar (política de la clínica + override del
@@ -34,8 +47,60 @@ export async function GET(req: Request) {
     return Response.json({ error: "Fecha inválida (YYYY-MM-DD)." }, { status: 400 });
   }
 
+  if (q.get("mine") === "1") {
+    const orgIds = actor.orgs.map((o) => o.id);
+    const appts = actor.patientId ? await getAppointmentsForPatient(actor.patientId, orgIds) : [];
+    const mine = await Promise.all(
+      actor.orgs.map(async (o) => {
+        const org = await getOrganization(o.id);
+        const last = appts
+          .filter((a) => a.organizationId === o.id && a.status !== "cancelled" && a.start.slice(0, 10) < todayIso())
+          .map((a) => a.start)
+          .sort()
+          .pop();
+        return {
+          organizationId: o.id,
+          name: org?.name ?? o.name,
+          address: org?.address ?? "",
+          city: org?.city ?? "",
+          bookable: org?.patientBooking === "open",
+          lastVisit: last ? last.slice(0, 10) : null,
+        };
+      }),
+    );
+    return Response.json({ mine });
+  }
+
+  // Directorio: consultorios con reserva online abierta que coinciden por nombre, zona o especialidad.
+  // Sin horarios — es para elegir dónde; los horarios se piden después con `organizationId`.
+  if (q.get("directory") === "1") {
+    const term = norm(q.get("q") ?? "");
+    const mineIds = new Set(actor.orgs.map((o) => o.id));
+    const open = (await listOrganizations()).filter((o) => o.patientBooking === "open");
+    const rows = await Promise.all(
+      open.map(async (o) => {
+        const specialties = [
+          ...new Set((await listProviders(o.id, { activeOnly: true })).map((p) => p.specialty).filter(Boolean)),
+        ];
+        const hay = norm([o.name, o.city, o.address, ...specialties].join(" "));
+        if (term && !hay.includes(term)) return null;
+        if (specialties.length === 0) return null;
+        return {
+          organizationId: o.id,
+          name: o.name,
+          address: o.address,
+          city: o.city,
+          specialties,
+          mine: mineIds.has(o.id),
+        };
+      }),
+    );
+    return Response.json({ directory: rows.filter((r) => r !== null).slice(0, MAX_ORGS) });
+  }
+
+  const onlyOrg = q.get("organizationId");
   const orgs = (await listOrganizations())
-    .filter((o) => o.patientBooking === "open" && (!city || norm(o.city).includes(city)))
+    .filter((o) => o.patientBooking === "open" && (!city || norm(o.city).includes(city)) && (!onlyOrg || o.id === onlyOrg))
     .slice(0, MAX_ORGS);
 
   const perOrg = await Promise.all(
@@ -68,7 +133,7 @@ export async function GET(req: Request) {
       const slots = await listOpenSlotsByProvider(
         org.id,
         candidates.map((c) => c.provider.id),
-        { date, minMinutes, perProvider: SLOTS_PER_PROVIDER },
+        { date, minMinutes, perProvider: onlyOrg ? SLOTS_PER_PROVIDER_ORG : SLOTS_PER_PROVIDER },
       );
 
       const result = candidates

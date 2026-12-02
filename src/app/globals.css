@@ -355,6 +355,13 @@ textarea:focus-visible {
   animation: cl-in 0.45s ease forwards;
   animation-delay: calc(var(--i, 0) * 60ms);
 }
+/* Una fila con un menú abierto (<details open>) va por encima de las siguientes: las filas animadas
+   crean su propio contexto de apilamiento y, sin esto, el menú queda tapado por los botones de abajo. */
+.cl-stagger:has(details[open]),
+.cl-row:has(details[open]) {
+  position: relative;
+  z-index: 30;
+}
 /* Fila con barra: al pasar el mouse aparece una barra de 2 px y la fila se corre. */
 .cl-row {
   position: relative;
@@ -459,4 +466,20 @@ textarea:focus-visible {
 }
 :root[data-theme="light"] .bg-surface.shadow-sm:not(.rounded-full):not(.rounded-pill) {
   border-radius: 14px;
+}
+
+/* Ondas de la esfera del dictado. */
+.cl-wave {
+  opacity: 0;
+  animation: cl-wave 2.4s ease-out infinite;
+}
+@keyframes cl-wave {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
 }

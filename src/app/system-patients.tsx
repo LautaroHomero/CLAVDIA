@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BTN, BTN_DARK, FIELD, fmtDateTime, localToday, NewPatientForm } from "./system-shared";
-import { initials } from "./ui";
+import { initials, Pill } from "./ui";
 
 interface MedRow {
   id: string;
@@ -33,7 +33,7 @@ interface Hit {
   coverage: string;
 }
 
-export function PatientsPanel({ onDone }: { onDone: (msg: string) => void }) {
+export function PatientsPanel({ onDone, canSeeNotes = false }: { onDone: (msg: string) => void; canSeeNotes?: boolean }) {
   const [view, setView] = useState<"browse" | "new">("browse");
   const [openId, setOpenId] = useState<string | null>(null);
   const [freshDni, setFreshDni] = useState<string | null>(null);
@@ -74,6 +74,8 @@ export function PatientsPanel({ onDone }: { onDone: (msg: string) => void }) {
       {openId && (
         <div className="min-w-0">
           <FichaEditor
+            key={openId}
+            canSeeNotes={canSeeNotes}
             patientId={openId}
             freshlyCreatedDni={freshDni}
             onBack={() => {
@@ -178,17 +180,35 @@ const LABEL = "text-[12px] text-neutral-500";
 
 function FichaEditor({
   patientId,
+  canSeeNotes,
   freshlyCreatedDni,
   onBack,
   onDone,
 }: {
   patientId: string;
+  /** Solo el/la médica ve la historia clínica (notas de sus consultas firmadas). */
+  canSeeNotes: boolean;
   /** DNI of a ficha we just created, so we can offer to send the access instructions. */
   freshlyCreatedDni?: string | null;
   onBack: () => void;
   onDone: (msg: string) => void;
 }) {
   const [ficha, setFicha] = useState<Ficha | null>(null);
+  const [tab, setTab] = useState<"datos" | "historia">("datos");
+  const [visits, setVisits] = useState<Visit[] | null>(null);
+  const [openVisit, setOpenVisit] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!canSeeNotes) return;
+    let alive = true;
+    fetch(`/api/patients/${patientId}/consultations`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => alive && d.ok && setVisits(d.visits))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [patientId, canSeeNotes]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [initialDni, setInitialDni] = useState<string | null>(null);
@@ -274,6 +294,10 @@ function FichaEditor({
     else setError(d.error ?? "No se pudo actualizar la medicación.");
   }
 
+  if (openVisit && ficha) {
+    return <VisitSheet patientId={patientId} patientName={ficha.fullName} visitId={openVisit} onBack={() => setOpenVisit(null)} />;
+  }
+
   return (
     <div className="space-y-3">
       <button className="text-[12px] font-medium text-muted hover:text-ink" onClick={onBack}>
@@ -290,12 +314,48 @@ function FichaEditor({
           </span>
           <div className="min-w-0">
             <h2 className="truncate font-display text-[22px] font-medium leading-tight tracking-[-.01em]">{ficha.fullName}</h2>
-            <span className="text-[13px] text-neutral-400">DNI {ficha.dni}</span>
+            <span className="text-[13px] text-neutral-400">
+              DNI {ficha.dni}
+              {ficha.coverage ? ` · ${ficha.coverage}` : ""}
+            </span>
           </div>
+        </div>
+      )}
+      {ficha && (ficha.allergies.length > 0 || ficha.activeConditions.length > 0) && (
+        <div className="flex flex-wrap gap-2">
+          {ficha.allergies.map((a) => (
+            <Pill key={`a-${a}`} className="!border-accent !text-fg">
+              Alergia: {a}
+            </Pill>
+          ))}
+          {ficha.activeConditions.map((c) => (
+            <Pill key={`c-${c}`}>{c}</Pill>
+          ))}
+        </div>
+      )}
+      {ficha && canSeeNotes && (
+        <div className="flex w-fit rounded-md border border-neutral-800 p-0.5 text-[12.5px]" role="group" aria-label="Secciones de la ficha">
+          {(
+            [
+              ["datos", "Datos"],
+              ["historia", visits ? `Historia clínica · ${visits.length}` : "Historia clínica"],
+            ] as const
+          ).map(([v, label]) => (
+            <button
+              key={v}
+              onClick={() => setTab(v)}
+              aria-pressed={tab === v}
+              className={`rounded-[6px] px-3 py-1.5 transition-colors ${tab === v ? "bg-accent-800 text-fg" : "text-neutral-400 hover:text-fg"}`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       )}
       {!ficha ? (
         <p className="text-[13px] text-muted">Cargando ficha…</p>
+      ) : tab === "historia" ? (
+        <HistoriaClinica visits={visits} patientId={patientId} onOpen={setOpenVisit} />
       ) : (
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -513,6 +573,240 @@ function AddMedRow({ onAdd }: { onAdd: (body: { name: string; dose: string; chro
       >
         Agregar
       </button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Historia clínica: cada consulta firmada queda guardada como la ficha de esa visita
+// ---------------------------------------------------------------------------
+
+type VisitNote = { motivo: string; subjetivo: string; examen: string; plan: string };
+type Visit = {
+  id: string;
+  signedAt: string;
+  providerName: string;
+  reason: string;
+  note: VisitNote | null;
+  executed: string[];
+  durationSeconds: number;
+  transcript?: { speaker: string; text: string }[];
+};
+
+const NOTE_LABELS: { key: keyof VisitNote; label: string }[] = [
+  { key: "motivo", label: "Motivo de consulta" },
+  { key: "subjetivo", label: "Subjetivo" },
+  { key: "examen", label: "Examen físico" },
+  { key: "plan", label: "Plan" },
+];
+
+const fmtVisit = (iso: string) => {
+  const d = new Date(iso.includes("T") || iso.includes("Z") ? iso : iso.replace(" ", "T"));
+  const date = d.toLocaleDateString("es-AR", { weekday: "short", day: "numeric", month: "short", year: "numeric" }).replace(".", "");
+  const time = d.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return { date: date.charAt(0).toUpperCase() + date.slice(1), time };
+};
+const minutes = (s: number) => (s > 0 ? `${Math.max(1, Math.round(s / 60))} min` : "");
+
+function NoteSections({ note }: { note: VisitNote | null }) {
+  if (!note) return <p className="text-[13px] text-neutral-400">Esta consulta no tiene nota clínica.</p>;
+  return (
+    <div className="flex flex-col">
+      {NOTE_LABELS.map(({ key, label }) => (
+        <div key={key} className="border-b border-neutral-800 py-3">
+          <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">{label}</span>
+          <p className="mt-1 whitespace-pre-wrap text-[14px] leading-[1.55]">{note[key] || "—"}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Executed({ items }: { items: string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="flex flex-col">
+      <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Lo que se hizo</span>
+      {items.map((t) => (
+        <div key={t} className="grid grid-cols-[18px_1fr_auto] items-center gap-3 border-b border-neutral-800 py-2.5 text-[13.5px]">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M5 12l4 4 10-10" />
+          </svg>
+          <span>{t}</span>
+          <Pill className="!border-accent !text-fg">Hecho</Pill>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function HistoriaClinica({ visits, patientId, onOpen }: { visits: Visit[] | null; patientId: string; onOpen: (id: string) => void }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [transcripts, setTranscripts] = useState<Record<string, { speaker: string; text: string }[]>>({});
+  const shownId = openId ?? visits?.[0]?.id ?? null;
+
+  async function loadTranscript(id: string) {
+    if (transcripts[id]) {
+      setTranscripts((t) => {
+        const next = { ...t };
+        delete next[id];
+        return next;
+      });
+      return;
+    }
+    try {
+      const d = await fetch(`/api/patients/${patientId}/consultations/${id}`, { cache: "no-store" }).then((r) => r.json());
+      if (d.ok) setTranscripts((t) => ({ ...t, [id]: d.visit.transcript ?? [] }));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (visits === null) return <p className="text-[13px] text-muted">Cargando historia clínica…</p>;
+  if (visits.length === 0) {
+    return (
+      <p className="max-w-md text-[13.5px] leading-normal text-neutral-400">
+        Todavía no hay consultas firmadas con este paciente. Cada consulta que firmes queda guardada acá, con su nota y lo que se hizo.
+      </p>
+    );
+  }
+  return (
+    <div className="flex max-w-[820px] flex-col gap-3">
+      <p className="text-[11px] uppercase tracking-[.08em] text-neutral-500">
+        {visits.length} {visits.length === 1 ? "visita" : "visitas"} · cada consulta firmada queda guardada acá
+      </p>
+      {visits.map((v, i) => {
+        const { date, time } = fmtVisit(v.signedAt);
+        const open = v.id === shownId;
+        const summary = v.note ? [v.note.subjetivo, v.note.plan].filter(Boolean).join(" ") : "";
+        return (
+          <article
+            key={v.id}
+            className={`cl-stagger flex flex-col gap-2.5 rounded-lg border bg-surface p-4 light:rounded-[14px] light:border-transparent ${open ? "border-neutral-600" : "border-neutral-800"}`}
+            style={{ "--i": Math.min(i, 8) } as React.CSSProperties}
+          >
+            <button className="flex flex-wrap items-baseline justify-between gap-3 text-left" onClick={() => setOpenId(open ? "" : v.id)} aria-expanded={open}>
+              <span>
+                <span className="text-[14.5px] font-medium">
+                  {date} · {time}
+                </span>
+                <span className="text-[13px] text-neutral-400"> · {v.providerName}</span>
+              </span>
+              <Pill>{v.reason}</Pill>
+            </button>
+            {!open && summary && <p className="line-clamp-2 text-[13.5px] leading-normal text-neutral-300">{summary}</p>}
+            {open && (
+              <>
+                <NoteSections note={v.note} />
+                <Executed items={v.executed} />
+                {transcripts[v.id] && (
+                  <div className="flex flex-col">
+                    <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Transcripción</span>
+                    {transcripts[v.id].map((l, k) => (
+                      <div key={k} className="grid grid-cols-[78px_1fr] gap-2.5 border-b border-neutral-800 py-2 text-[13.5px]">
+                        <span className={`pt-[3px] text-[11px] uppercase tracking-[.06em] ${l.speaker === "medico" ? "text-fg" : "text-neutral-400"}`}>
+                          {l.speaker === "medico" ? "Médico" : l.speaker === "paciente" ? "Paciente" : "···"}
+                        </span>
+                        <span className="leading-[1.55]">{l.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[12px] text-neutral-500">
+                Firmada {time}
+                {minutes(v.durationSeconds) ? ` · ${minutes(v.durationSeconds)}` : ""}
+              </span>
+              <div className="flex gap-2">
+                {open && (
+                  <button className={`${BTN} h-7 text-[12px]`} onClick={() => loadTranscript(v.id)}>
+                    {transcripts[v.id] ? "Ocultar transcripción" : "Ver transcripción"}
+                  </button>
+                )}
+                <button className={`${BTN} h-7 text-[12px]`} onClick={() => onOpen(v.id)}>
+                  Abrir ficha de la visita →
+                </button>
+              </div>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function VisitSheet({ patientId, patientName, visitId, onBack }: { patientId: string; patientName: string; visitId: string; onBack: () => void }) {
+  const [v, setV] = useState<Visit | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/patients/${patientId}/consultations/${visitId}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!alive) return;
+        if (d.ok) setV(d.visit);
+        else setError(d.error ?? "No se pudo cargar la visita.");
+      })
+      .catch(() => alive && setError("No se pudo cargar la visita."));
+    return () => {
+      alive = false;
+    };
+  }, [patientId, visitId]);
+
+  const when = v ? fmtVisit(v.signedAt) : null;
+  return (
+    <div className="flex max-w-[980px] flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <button className={`${BTN} h-7 text-[12px]`} onClick={onBack}>
+          ← Historia clínica de {patientName}
+        </button>
+        <button className={`${BTN} h-7 text-[12px]`} onClick={() => window.print()}>
+          Imprimir
+        </button>
+      </div>
+      {error && <p className="text-[13px] text-neutral-200">{error}</p>}
+      {!v && !error && <p className="text-[13px] text-muted">Cargando visita…</p>}
+      {v && when && (
+        <>
+          <div>
+            <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Ficha de la visita</span>
+            <h2 className="mt-1.5 font-display text-[26px] font-medium leading-tight tracking-[-.01em]">
+              {when.date} · {when.time}
+            </h2>
+            <p className="mt-2 text-[14px] text-neutral-400">
+              {v.providerName} · {v.reason}
+              {minutes(v.durationSeconds) ? ` · ${minutes(v.durationSeconds)}` : ""}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Pill className="!border-accent !text-fg">Firmada {when.time}</Pill>
+          </div>
+          <div className="flex flex-wrap items-start gap-10">
+            <div className="min-w-0 flex-[1.4_1_420px]">
+              <h3 className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Nota clínica</h3>
+              <NoteSections note={v.note} />
+            </div>
+            <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-6">
+              <Executed items={v.executed} />
+              {v.transcript && v.transcript.length > 0 && (
+                <div className="flex flex-col">
+                  <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Transcripción</span>
+                  {v.transcript.map((l, k) => (
+                    <div key={k} className="grid grid-cols-[78px_1fr] gap-2.5 border-b border-neutral-800 py-2 text-[13.5px]">
+                      <span className={`pt-[3px] text-[11px] uppercase tracking-[.06em] ${l.speaker === "medico" ? "text-fg" : "text-neutral-400"}`}>
+                        {l.speaker === "medico" ? "Médico" : l.speaker === "paciente" ? "Paciente" : "···"}
+                      </span>
+                      <span className="leading-[1.55]">{l.text}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

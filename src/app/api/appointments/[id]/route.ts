@@ -5,6 +5,7 @@ import {
   getProviderSettings,
   getSlot,
 } from "@/lib/db/repo";
+import { minutesUntil } from "@/lib/domain/clock";
 import { cancelAppointment, rescheduleAppointment } from "@/lib/domain/scheduling";
 import type { Actor, Appointment } from "@/lib/domain/types";
 
@@ -42,7 +43,7 @@ async function checkAccess(actor: Actor, appt: Appointment): Promise<Access> {
 /** True when a patient's late change must be signed off by the professional. */
 async function needsSignOff(actor: Actor, appt: Appointment): Promise<boolean> {
   if (actor.role !== "paciente") return false;
-  const hoursUntil = (Date.parse(appt.start) - Date.now()) / 3_600_000;
+  const hoursUntil = minutesUntil(appt.start) / 60;
   const settings = await getProviderSettings(appt.providerId);
   return hoursUntil < 24 && settings.lateChangePolicy === "needs_approval";
 }

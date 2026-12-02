@@ -43,15 +43,17 @@ const ADMIN_ONLY: Section[] = ["stock"];
 export function StaffShell({
   actor,
   thread,
+  aiEnabled,
   onLogout,
 }: {
   actor: Actor;
   thread: ThreadProps;
+  aiEnabled: boolean;
   onLogout: () => void;
 }) {
   const isMedico = actor.role === "medico";
   const isAdmin = Boolean(actor.activeOrg?.canAdmin);
-  const visibleTabs = TABS.filter((t) => isAdmin || !ADMIN_ONLY.includes(t.id));
+  const visibleTabs = TABS.filter((t) => (isAdmin || !ADMIN_ONLY.includes(t.id)) && (aiEnabled || t.id !== "chat"));
   const [section, setSection] = useState<Section>("hoy");
   const [consultaAppt, setConsultaAppt] = useState<string | null>(null);
   const [approvals, refreshApprovals] = usePoll<ApprovalsData>("/api/approvals", 3000);
@@ -62,7 +64,7 @@ export function StaffShell({
     const restore = () => {
       try {
         const v = localStorage.getItem(SECTION_KEY) as Section | null;
-        if (v && v !== "consulta" && SECTIONS.includes(v) && (isAdmin || !ADMIN_ONLY.includes(v))) setSection(v);
+        if (v && v !== "consulta" && (aiEnabled || v !== "chat") && SECTIONS.includes(v) && (isAdmin || !ADMIN_ONLY.includes(v))) setSection(v);
       } catch {
         /* ignore */
       }
@@ -140,7 +142,7 @@ export function StaffShell({
             }}
           />
         )}
-        {section === "chat" && <ChatView actor={actor} thread={thread} slackEnabled={slackEnabled} />}
+        {aiEnabled && section === "chat" && <ChatView actor={actor} thread={thread} slackEnabled={slackEnabled} />}
         {section === "consulta" && isMedico && (
           <ConsultaView actor={actor} appointmentId={consultaAppt} onAppointmentChange={setConsultaAppt} />
         )}
@@ -151,7 +153,7 @@ export function StaffShell({
         {section === "stock" && isAdmin && <StockView actor={actor} />}
       </main>
 
-      {section === "hoy" && (
+      {aiEnabled && section === "hoy" && (
         <div className="shrink-0 border-t border-neutral-800 bg-header px-4 pb-4 pt-3 sm:px-6">
           <div className="mx-auto flex max-w-[720px] flex-col items-center gap-2.5">
             <div className="flex flex-wrap justify-center gap-2">
@@ -197,7 +199,7 @@ export function StaffShell({
           TABS[2],
           TABS[3],
           ...(isMedico ? [{ id: "consulta" as Section, label: "Consulta" }] : isAdmin ? [TABS[4]] : []),
-          TABS[1],
+          ...(aiEnabled ? [TABS[1]] : []),
         ].map((t) => {
           const active = activeTab === t.id;
           return (

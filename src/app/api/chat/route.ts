@@ -6,6 +6,7 @@ import {
   type UIMessage,
 } from "ai";
 import { start } from "workflow/api";
+import { aiEnabled } from "@/lib/ai-flag";
 import { actorFromRequest } from "@/lib/auth/actor";
 import { quickAnswer } from "@/lib/quick-answers";
 import { secretaryWorkflow } from "@/workflows/secretary/workflow";
@@ -23,6 +24,7 @@ function lastUserText(messages: UIMessage[]): string {
 }
 
 export async function POST(req: Request) {
+  if (!aiEnabled()) return Response.json({ error: "El asistente no está habilitado." }, { status: 404 });
   const actor = await actorFromRequest(req);
   if (!actor) {
     return Response.json({ error: "No autenticado." }, { status: 401 });

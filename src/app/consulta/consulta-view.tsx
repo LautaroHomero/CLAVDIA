@@ -376,6 +376,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
       setProposals(j.proposals);
       setSelected(Object.fromEntries((j.proposals as Proposal[]).map((p) => [p.id, p.kind !== "msg"])));
       setNote(j.note);
+      if (j.notice) setError(j.notice);
     } catch (e) {
       setError((e as Error).message);
       setPhase("paused");
@@ -698,7 +699,7 @@ function SpeakerTag({ speaker }: { speaker: TranscriptSegment["speaker"] }) {
   return <span className="pt-[3px] text-[11px] uppercase tracking-[.06em] text-neutral-600">···</span>;
 }
 
-/** La esfera: único color de la UI. Escala con la amplitud real del micrófono. */
+/** La esfera del dictado: un aro con ondas mientras escucha. Escala con la amplitud real del micrófono. */
 function Orb({
   rec,
   writing,
@@ -708,39 +709,16 @@ function Orb({
   writing: boolean;
   innerRef: React.RefObject<HTMLDivElement | null>;
 }) {
-  const spd = rec ? 2.4 : writing ? 4 : 10;
   return (
     <div ref={innerRef} className="transition-transform duration-75 ease-out">
-      <div
-        className="cl-orb relative h-[150px] w-[150px] overflow-hidden rounded-full"
-        style={{
-          background: "var(--orb-bg)",
-          boxShadow: rec ? "var(--orb-glow-rec)" : "var(--orb-glow-idle)",
-          animation: rec ? "none" : "cl-breathe 5s ease-in-out infinite",
-          transition: "box-shadow .6s",
-        }}
-      >
-        <div
-          className="absolute inset-[-30%]"
-          style={{
-            background: "var(--orb-conic)",
-            filter: "blur(22px)",
-            opacity: rec ? 0.95 : 0.55,
-            transition: "opacity .6s",
-            animation: `cl-spin ${spd}s linear infinite`,
-          }}
-        />
-        <div
-          className="absolute inset-[-15%]"
-          style={{
-            background: "radial-gradient(circle at 35% 30%, rgba(255,255,255,.8), transparent 42%)",
-            mixBlendMode: "screen",
-            filter: "blur(6px)",
-            animation: `cl-spin ${spd * 1.5}s linear infinite reverse`,
-          }}
-        />
-        <div className="absolute inset-0 rounded-full" style={{ background: "var(--orb-shade)" }} />
-        <div className="absolute inset-0 rounded-full" style={{ boxShadow: "var(--orb-edge)" }} />
+      <div className="relative flex h-[150px] w-[150px] items-center justify-center rounded-full border border-neutral-600">
+        {rec && (
+          <>
+            <span aria-hidden className="cl-wave absolute inset-0 rounded-full border border-fg" />
+            <span aria-hidden className="cl-wave absolute inset-0 rounded-full border border-fg" style={{ animationDelay: "1.2s" }} />
+          </>
+        )}
+        {writing ? <Spinner size={30} /> : <MicrophoneIcon size={36} weight="light" className={rec ? "text-fg" : "text-neutral-400"} />}
       </div>
     </div>
   );

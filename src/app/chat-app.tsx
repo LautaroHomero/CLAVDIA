@@ -10,7 +10,7 @@ import { StaffShell } from "./staff-shell";
 import type { ThreadProps } from "./assistant/thread";
 import type { UIMsg } from "./assistant/messages";
 
-export function ChatApp({ actor }: { actor: Actor }) {
+export function ChatApp({ actor, aiEnabled }: { actor: Actor; aiEnabled: boolean }) {
   const router = useRouter();
   const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat" }), []);
   const chat = useChat({ transport });
@@ -41,6 +41,6 @@ export function ChatApp({ actor }: { actor: Actor }) {
     },
   };
 
-  if (actor.role === "paciente") return <PatientApp actor={actor} thread={thread} onLogout={logout} />;
-  return <StaffShell actor={actor} thread={thread} onLogout={logout} />;
+  if (actor.role === "paciente") return <PatientApp actor={actor} thread={thread} aiEnabled={aiEnabled} onLogout={logout} />;
+  return <StaffShell actor={actor} thread={thread} aiEnabled={aiEnabled} onLogout={logout} />;
 }
