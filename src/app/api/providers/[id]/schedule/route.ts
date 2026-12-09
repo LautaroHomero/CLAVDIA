@@ -1,5 +1,13 @@
 import { actorFromRequest, canEditProviderSchedule } from "@/lib/auth/actor";
-import { getProvider, listWeeklyScheduleRules, regenerateProviderSlots, replaceWeeklyScheduleRules } from "@/lib/db/repo";
+import {
+  getProvider,
+  getSlotTiming,
+  listWeeklyScheduleRules,
+  regenerateProviderSlots,
+  replaceWeeklyScheduleRules,
+  setSlotTiming,
+} from "@/lib/db/repo";
+import { validateTiming } from "@/lib/db/slots";
 
 /** El patrón semanal recurrente de un profesional. */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -17,6 +25,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const rules = await listWeeklyScheduleRules(providerId);
   return Response.json({
     ok: true,
+    ...(await getSlotTiming(providerId)),
     rules: rules.map((r) => ({ weekday: r.weekday, startTime: r.startTime, endTime: r.endTime })),
   });
 }
@@ -34,12 +43,12 @@ export async function PUT(req: Request, ctx: { params: Promise<{ id: string }> }
   if (!provider) return Response.json({ ok: false, error: "Profesional no encontrado." }, { status: 404 });
   if (!canEditProviderSchedule(actor, provider)) {
     return Response.json(
-      { ok: false, error: "Solo el propio profesional o secretaría/admin pueden editar este horario." },
+      { ok: false, error: "Solo el propio profesional, recepción o un administrador pueden editar este horario." },
       { status: 403 },
     );
   }
 
-  const body = (await req.json().catch(() => ({}))) as { rules?: RuleInput[] };
+  const body = (await req.json().catch(() => ({}))) as { rules?: RuleInput[]; slotMinutes?: unknown; breakMinutes?: unknown };
   if (!Array.isArray(body.rules)) {
     return Response.json({ ok: false, error: "Falta 'rules'." }, { status: 400 });
   }
@@ -51,12 +60,22 @@ export async function PUT(req: Request, ctx: { params: Promise<{ id: string }> }
     rules.push({ weekday: r.weekday, startTime: r.startTime, endTime: r.endTime });
   }
 
+  // Duración y descanso son opcionales: sin ellos se conservan los que tenía.
+  const current = await getSlotTiming(providerId);
+  const slotMinutes = body.slotMinutes === undefined ? current.slotMinutes : Number(body.slotMinutes);
+  const breakMinutes = body.breakMinutes === undefined ? current.breakMinutes : Number(body.breakMinutes);
+  const timingError = validateTiming(slotMinutes, breakMinutes);
+  if (timingError) return Response.json({ ok: false, error: timingError }, { status: 400 });
+
   try {
     const saved = await replaceWeeklyScheduleRules(providerId, provider.organizationId, rules);
+    await setSlotTiming(providerId, slotMinutes, breakMinutes);
     const { conflicts } = await regenerateProviderSlots(providerId, provider.organizationId);
     return Response.json({
       ok: true,
       rules: saved.map((r) => ({ weekday: r.weekday, startTime: r.startTime, endTime: r.endTime })),
+      slotMinutes,
+      breakMinutes,
       conflicts,
       message: "Horario semanal actualizado.",
     });

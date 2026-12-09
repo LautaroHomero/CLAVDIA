@@ -175,7 +175,7 @@ export function buildTrace(messages: UIMsg[], status: string): TraceNode[] {
           st: done ? "done" : "wait",
           detail: done
             ? `${out?.approved ? "Aprobado" : "Rechazado"}${out?.respondedBy ? ` · ${cleanBy(String(out.respondedBy))}` : ""}`
-            : "Notificado por Slack y el panel",
+            : "Notificado en el panel",
         });
       } else if (name === "askHumanInput") {
         nodes.push({
@@ -290,7 +290,7 @@ export function UserBubble({ text, variant }: { text: string; variant: Variant }
   return (
     <div className="flex animate-cl-in justify-end">
       {variant === "movil" ? (
-        <div className="max-w-[82%] whitespace-pre-wrap rounded-[18px_18px_6px_18px] bg-accent-900 px-3.5 py-2.5 text-[14.5px] leading-[1.45] text-accent-100">
+        <div className="max-w-[82%] whitespace-pre-wrap rounded-lg border border-neutral-800 bg-neutral-900 px-3.5 py-2.5 text-[14.5px] leading-normal text-fg">
           {text}
         </div>
       ) : (
@@ -305,7 +305,7 @@ export function UserBubble({ text, variant }: { text: string; variant: Variant }
 export function AgentText({ text, streaming, variant }: { text: string; streaming: boolean; variant: Variant }) {
   if (variant === "movil") {
     return (
-      <div className="max-w-[90%] animate-cl-in rounded-[18px_18px_18px_6px] bg-surface px-3.5 py-2.5 text-[14.5px] leading-normal text-neutral-200">
+      <div className="animate-cl-in text-[14.5px] leading-[1.55] text-neutral-200">
         <Markdown text={text} caret={streaming} />
       </div>
     );
@@ -446,7 +446,7 @@ export function ApprovalCard({
             </span>
           )}
           <span>
-            Canal <span className="text-neutral-200">Slack + panel</span>
+            Canal <span className="text-neutral-200">Panel</span>
           </span>
         </div>
       </div>

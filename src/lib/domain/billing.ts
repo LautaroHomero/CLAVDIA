@@ -1,49 +1,39 @@
 import {
   createPriceItem as insertPriceItem,
-  financeSummary as queryFinanceSummary,
   getPriceItem,
   getPricingRoles,
-  getSale,
-  insertSale,
   listPriceHistory,
   listPriceItems,
-  listSales,
-  markSaleVoided,
   setPricingRoles,
   updatePriceItem as persistPriceItem,
   type BillingSource,
   type BillingWho,
-  type FinanceSummary,
   type PriceItem,
   type PriceKind,
-  type Sale,
 } from "@/lib/db/billing-repo";
-import { realNowIso } from "@/lib/domain/clock";
-import { consumeStockFefo, getStockItem, restoreStockForSale } from "@/lib/db/stock-repo";
-import { getPatient, getProvider } from "@/lib/db/repo";
+import { getStockItem } from "@/lib/db/stock-repo";
+import { getProvider, listProviders } from "@/lib/db/repo";
 import type { Actor, StaffRole } from "@/lib/domain/types";
 
 /**
- * Precios, ventas y resúmenes del consultorio. Única implementación: la usan los
- * endpoints (`src/app/api/prices|sales|finance/**`) y las tools del agente; cada caller
- * pasa el `actor` de la sesión.
+ * Lista de precios del consultorio. Única implementación: la usan los endpoints
+ * (`src/app/api/prices/**`) y las tools del agente; cada caller pasa el `actor` de la sesión.
+ * Los cobros (ingresos) viven en `charges.ts`.
  *
  * Quién puede qué:
- *  · ver precios y registrar ventas: todo el staff del consultorio;
- *  · cambiar precios y anular ventas: el admin, más los roles que el admin habilite;
- *  · ver los resúmenes de finanzas: solo el admin.
+ *  · ver precios: todo el staff del consultorio;
+ *  · cambiar precios y anular cobros: el admin, más los roles que el admin habilite
+ *    (recepción viene habilitada por defecto).
  */
 
 export type Result<T> = ({ ok: true } & T) | { ok: false; error: string; status: number };
 const fail = (error: string, status = 400): { ok: false; error: string; status: number } => ({ ok: false, error, status });
 
-export type { FinanceSummary, PriceItem, PriceKind, Sale };
+export type { PriceItem, PriceKind };
 
 const KINDS: PriceKind[] = ["consulta", "tratamiento", "producto"];
 const cleanName = (s: unknown) => (typeof s === "string" ? s.trim().replace(/\s+/g, " ") : "");
-const posInt = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n > 0 ? n : undefined);
 const amountOk = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 100_000_000;
-const ymd = (s: unknown) => (typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
 
 interface Ctx {
   orgId: string;
@@ -71,12 +61,6 @@ async function editCtx(actor: Actor, source: BillingSource): Promise<Result<{ ct
   return { ok: true, ctx };
 }
 
-function adminCtx(actor: Actor): Result<{ ctx: Ctx }> {
-  const ctx = staffCtx(actor, "manual");
-  if (!ctx || !actor.activeOrg?.canAdmin) return fail("Los resúmenes de finanzas son solo para administradores.", 403);
-  return { ok: true, ctx };
-}
-
 // ---------------------------------------------------------------------------
 // Catálogo de precios
 // ---------------------------------------------------------------------------
@@ -84,13 +68,14 @@ function adminCtx(actor: Actor): Result<{ ctx: Ctx }> {
 export async function listPrices(
   actor: Actor,
   opts: { includeInactive?: boolean } = {},
-): Promise<Result<{ items: PriceItem[]; canEdit: boolean; roles: StaffRole[] }>> {
+): Promise<Result<{ items: PriceItem[]; canEdit: boolean; roles: StaffRole[]; providers: { id: string; name: string }[] }>> {
   const ctx = staffCtx(actor, "manual");
   if (!ctx) return fail("Solo el equipo del consultorio puede ver los precios.", 403);
-  const [items, canEdit, roles] = await Promise.all([
+  const [items, canEdit, roles, provs] = await Promise.all([
     listPriceItems(ctx.orgId, opts.includeInactive),
     canEditPrices(actor),
     getPricingRoles(ctx.orgId),
+    listProviders(ctx.orgId),
   ]);
   // El médico ve el general y lo suyo, no los precios propios de colegas.
   const mine = actor.role === "medico" ? actor.activeOrg?.providerId : undefined;
@@ -99,6 +84,7 @@ export async function listPrices(
     items: mine ? items.filter((i) => !i.providerId || i.providerId === mine) : items,
     canEdit,
     roles,
+    providers: provs.filter((p) => p.active && (!mine || p.id === mine)).map((p) => ({ id: p.id, name: p.name })),
   };
 }
 
@@ -114,6 +100,8 @@ export async function createPrice(
   if (!name) return fail("Falta el nombre.");
   if (!amountOk(v.amount)) return fail("El importe tiene que ser un número entero de pesos, 0 o más.");
 
+  if (actor.role === "medico" && v.providerId && v.providerId !== actor.activeOrg?.providerId)
+    return fail("Solo podés cargar precios tuyos o generales.", 403);
   let providerId: string | null = null;
   if (v.providerId) {
     const p = await getProvider(v.providerId);
@@ -154,6 +142,8 @@ export async function updatePrice(
   if (!g.ok) return g;
   const cur = await getPriceItem(g.ctx.orgId, id);
   if (!cur) return fail("Precio no encontrado.", 404);
+  if (actor.role === "medico" && cur.providerId && cur.providerId !== actor.activeOrg?.providerId)
+    return fail("Ese precio es de otro profesional.", 403);
   const name = v.name === undefined ? cur.name : cleanName(v.name);
   if (!name) return fail("Falta el nombre.");
   const amount = v.amount ?? cur.amount;
@@ -216,117 +206,4 @@ export async function findPrices(actor: Actor, query: string): Promise<Result<{ 
   const q = norm(query.trim());
   const exact = r.items.filter((i) => norm(i.name) === q);
   return { ok: true, matches: exact.length ? exact : r.items.filter((i) => norm(i.name).includes(q)) };
-}
-
-// ---------------------------------------------------------------------------
-// Ventas
-// ---------------------------------------------------------------------------
-
-/**
- * Registra una venta al precio vigente. Un producto vinculado al stock descuenta stock por FEFO
- * (sin exigir permiso de stock: vender no es editar el inventario). Si no hay stock suficiente no se vende.
- */
-export async function recordSale(
-  actor: Actor,
-  v: { itemId: string; quantity?: number; patientId?: string | null; providerId?: string | null; note?: string },
-  source: BillingSource = "manual",
-): Promise<Result<{ saleId: string; item: string; quantity: number; unitPrice: number; total: number; stockLeft?: number }>> {
-  const ctx = staffCtx(actor, source);
-  if (!ctx) return fail("Solo el equipo del consultorio puede registrar ventas.", 403);
-  const quantity = v.quantity === undefined ? 1 : posInt(v.quantity);
-  if (!quantity) return fail("La cantidad tiene que ser un entero mayor a 0.");
-  const item = await getPriceItem(ctx.orgId, v.itemId);
-  if (!item || !item.active) return fail("Ese ítem no está en la lista de precios.", 404);
-  // Un médico solo vende lo general o lo propio.
-  if (actor.role === "medico" && item.providerId && item.providerId !== actor.activeOrg?.providerId)
-    return fail("Ese precio es de otro profesional.", 403);
-
-  if (v.patientId) {
-    const p = await getPatient(v.patientId);
-    if (!p) return fail("Paciente no encontrado.", 404);
-  }
-  let providerId = v.providerId ?? item.providerId ?? (actor.role === "medico" ? actor.activeOrg?.providerId ?? null : null);
-  if (providerId) {
-    const p = await getProvider(providerId);
-    if (!p || p.organizationId !== ctx.orgId) return fail("Profesional no encontrado en este consultorio.", 404);
-    providerId = p.id;
-  }
-
-  if (item.stockItemId) {
-    const s = await getStockItem(ctx.orgId, item.stockItemId);
-    if (!s) return fail("El producto de stock vinculado ya no existe.", 409);
-    if (s.available < quantity)
-      return fail(`No alcanza el stock de "${s.name}": hay ${s.available} y querés vender ${quantity}.`, 409);
-  }
-
-  const { id, total } = await insertSale(
-    ctx.orgId,
-    { item, quantity, providerId, patientId: v.patientId ?? null, note: cleanName(v.note) },
-    ctx.who,
-  );
-
-  let stockLeft: number | undefined;
-  if (item.stockItemId) {
-    const r = await consumeStockFefo(
-      ctx.orgId,
-      { itemId: item.stockItemId, quantity, reason: "uso", note: `Venta de ${item.name}`, saleId: id },
-      { id: ctx.who.id, name: ctx.who.name, source },
-    );
-    if (r.shortfall > 0) {
-      // Otro descuento se coló entre el chequeo y acá: se deshace todo para no vender de más.
-      await restoreStockForSale(ctx.orgId, id, { id: ctx.who.id, name: ctx.who.name, source });
-      await markSaleVoided(ctx.orgId, id, "Stock insuficiente al confirmar", ctx.who);
-      return fail("Se acabó el stock mientras se registraba la venta. Probá de nuevo.", 409);
-    }
-    stockLeft = (await getStockItem(ctx.orgId, item.stockItemId))?.available;
-  }
-  return { ok: true, saleId: id, item: item.name, quantity, unitPrice: item.amount, total, stockLeft };
-}
-
-export async function voidSale(actor: Actor, saleId: string, reason: string, source: BillingSource = "manual"): Promise<Result<{ restoredUnits: number }>> {
-  const g = await editCtx(actor, source);
-  if (!g.ok) return g;
-  const why = cleanName(reason);
-  if (!why) return fail("Indicá el motivo de la anulación.");
-  const sale = await getSale(g.ctx.orgId, saleId);
-  if (!sale) return fail("Venta no encontrada.", 404);
-  if (sale.status === "voided") return fail("Esa venta ya estaba anulada.", 409);
-  if (!(await markSaleVoided(g.ctx.orgId, saleId, why, g.ctx.who))) return fail("Esa venta ya estaba anulada.", 409);
-  const restoredUnits = await restoreStockForSale(g.ctx.orgId, saleId, { id: g.ctx.who.id, name: g.ctx.who.name, source });
-  return { ok: true, restoredUnits };
-}
-
-/** Ventas de un rango (por defecto, hoy). El médico solo ve las suyas. */
-export async function salesList(actor: Actor, from?: string, to?: string, limit = 200): Promise<Result<{ sales: Sale[] }>> {
-  const ctx = staffCtx(actor, "manual");
-  if (!ctx) return fail("Solo el equipo del consultorio puede ver las ventas.", 403);
-  const today = realNowIso().slice(0, 10);
-  const f = from === undefined ? today : ymd(from);
-  const t = to === undefined ? f : ymd(to);
-  if (!f || !t) return fail("Fechas inválidas: usá AAAA-MM-DD.");
-  const all = await listSales(ctx.orgId, f, t, Math.min(Math.max(limit, 1), 500));
-  const mine = actor.role === "medico" ? actor.activeOrg?.providerId : undefined;
-  return { ok: true, sales: mine ? all.filter((s) => s.providerId === mine || s.createdByName === actor.name) : all };
-}
-
-// ---------------------------------------------------------------------------
-// Resúmenes (solo admin)
-// ---------------------------------------------------------------------------
-
-export async function financeOverview(
-  actor: Actor,
-  v: { from?: string; to?: string; by?: "day" | "month" },
-): Promise<Result<{ summary: FinanceSummary }>> {
-  const g = adminCtx(actor);
-  if (!g.ok) return g;
-  const by = v.by === "month" ? "month" : "day";
-  const today = realNowIso().slice(0, 10);
-  // Por defecto: el mes en curso por día, o los últimos 12 meses por mes.
-  const defFrom = by === "month" ? `${Number(today.slice(0, 4)) - 1}-${today.slice(5, 7)}-01` : `${today.slice(0, 7)}-01`;
-  const from = v.from === undefined ? defFrom : ymd(v.from);
-  const to = v.to === undefined ? today : ymd(v.to);
-  if (!from || !to) return fail("Fechas inválidas: usá AAAA-MM-DD.");
-  if (from > to) return fail("La fecha 'desde' es posterior a 'hasta'.");
-  if ((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000 > 800) return fail("El rango máximo es de unos 2 años.");
-  return { ok: true, summary: await queryFinanceSummary(g.ctx.orgId, from, to, by) };
 }

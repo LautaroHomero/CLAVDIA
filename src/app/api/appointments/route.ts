@@ -8,6 +8,7 @@ import {
   patientInOrg,
 } from "@/lib/db/repo";
 import { PATIENT_BOOKING_OFF_MESSAGE, patientCanBook, resolveBookingItem } from "@/lib/domain/booking-policy";
+import { startBookingDeposit } from "@/lib/domain/payments";
 import { bookAppointment } from "@/lib/domain/scheduling";
 import type { Actor } from "@/lib/domain/types";
 
@@ -86,6 +87,10 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
+    // El horario tiene que ser de un profesional de ESTE consultorio (si no, el turno quedaría cruzado).
+    if ((await getProvider(slot.providerId))?.organizationId !== organizationId) {
+      return Response.json({ ok: false, error: "Ese horario no es de este consultorio." }, { status: 400 });
+    }
     if (
       actor.role === "medico" &&
       actor.activeOrg?.providerId &&
@@ -111,8 +116,17 @@ export async function POST(req: Request) {
     reason,
     createdVia: "front-desk",
     itemId: resolved.item?.id,
+    // Si el paciente reserva solo y el consultorio pide seña, se avisa recién al pagar.
+    notify: actor.role !== "paciente",
   });
   if (!res.ok) return Response.json(res, { status: 409 });
+
+  let deposit: { payUrl: string | null; amount: number; holdUntil: string | null } = { payUrl: null, amount: 0, holdUntil: null };
+  if (actor.role === "paciente") {
+    const d = await startBookingDeposit(res.appointment, actor.name);
+    if (!d.ok) return Response.json({ ok: false, error: `No pudimos generar el pago de la seña. ${d.error}` }, { status: d.status });
+    deposit = { payUrl: d.payUrl, amount: d.amount, holdUntil: d.holdUntil };
+  }
 
   const [provider, org] = await Promise.all([
     getProvider(res.appointment.providerId),
@@ -128,5 +142,7 @@ export async function POST(req: Request) {
       organization: org?.name,
     },
     price: res.price,
+    // Seña online: hay que pagarla antes de `holdUntil` o el horario se libera.
+    deposit,
   });
 }

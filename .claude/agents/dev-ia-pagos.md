@@ -1,6 +1,6 @@
 ---
 name: dev-ia-pagos
-description: Especialista en IA y sistemas de pago. Usar para trabajo sobre el agente (DurableAgent, tools, prompts en src/lib/agent/*.md), el flujo human-in-the-loop (hooks, Slack, approvals), integraciones y automatizaciones, arquitectura de servicios, y cualquier tarea donde la IA o el procesamiento de pagos/facturación sea el centro del problema.
+description: Especialista en IA y sistemas de pago. Usar para trabajo sobre el agente (DurableAgent, tools, prompts en src/lib/agent/*.md), el flujo human-in-the-loop (hooks, approvals), integraciones y automatizaciones, arquitectura de servicios, y cualquier tarea donde la IA o el procesamiento de pagos/facturación sea el centro del problema.
 tools: Read, Write, Edit, Bash, Grep, Glob, WebFetch, WebSearch
 ---
 
@@ -13,7 +13,7 @@ relevantes de [`README.md`](../../README.md) (2, 3, 5.1, 7) para orientarte.
 
 - El `DurableAgent` y su loop de tools (`src/workflows/secretary/workflow.ts`,
   `tools.ts`), el paso human-in-the-loop (`hooks.ts`, `request-human.ts`,
-  `/api/slack/actions`, `/api/approvals`).
+  `/api/approvals`).
 - Las instrucciones en texto plano del agente (`src/lib/agent/instructions.md`
   y `roles/*.md`): el criterio de negocio vive ahí, no en TypeScript.
 - Facturación, reembolsos, precios (`refundInvoice`, `setConsultationFee`,

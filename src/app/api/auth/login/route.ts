@@ -16,15 +16,20 @@ const MAX_PER_IP = 20;
  * to the patient portal login behind that ficha. Staff with more than one
  * organization and no `organizationId` get `{ needsOrg: true, organizations }`
  * so the client can ask which one to enter.
+ *
+ * `client: "mobile"` (app nativa): en vez de cookie devuelve `token` en el cuerpo,
+ * que la app guarda en el llavero del teléfono y manda como `Authorization: Bearer`.
  */
 export async function POST(req: Request) {
-  const { identifier, email, dni, pin, organizationId } = (await req.json()) as {
+  const { identifier, email, dni, pin, organizationId, client } = (await req.json()) as {
     identifier?: string;
     email?: string;
     dni?: string;
     pin?: string;
     organizationId?: string;
+    client?: string;
   };
+  const mobile = client === "mobile";
 
   const raw = (identifier ?? email ?? dni ?? "").trim();
   if (!raw || !pin) {
@@ -55,9 +60,10 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, error: "Datos o PIN incorrectos." }, { status: 401 });
   }
   await clearFailures(idKey);
-  await audit({ action: "auth.login_ok", userId: user.id, req });
+  await audit({ action: "auth.login_ok", userId: user.id, detail: mobile ? "mobile" : undefined, req });
 
   const claims: SessionClaims = { userId: user.id, role: user.role, patientId: user.patientId };
+  if (mobile) claims.client = "mobile";
 
   if (user.role !== "paciente") {
     const mems = await membershipsForUser(user.id);
@@ -88,8 +94,7 @@ export async function POST(req: Request) {
   }
 
   const actor = await hydrateActor(claims);
-  return Response.json(
-    { ok: true, actor },
-    { headers: { "Set-Cookie": sessionSetCookie(signSession(claims)) } },
-  );
+  const token = signSession(claims);
+  if (mobile) return Response.json({ ok: true, actor, token });
+  return Response.json({ ok: true, actor }, { headers: { "Set-Cookie": sessionSetCookie(token) } });
 }

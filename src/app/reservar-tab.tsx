@@ -18,7 +18,16 @@ type MyOrg = { organizationId: string; name: string; address: string; city: stri
 type DirOrg = { organizationId: string; name: string; address: string; city: string; specialties: string[]; mine: boolean };
 
 type PickedSlot = SearchSlot & { provider: SearchProvider };
-type Booked = { what: string; provider: string; start: string; orgName: string; address: string; durationMinutes: number };
+type Booked = {
+  what: string;
+  provider: string;
+  start: string;
+  orgName: string;
+  address: string;
+  durationMinutes: number;
+  /** Seña online: si hay, el turno queda retenido hasta `holdUntil` esperando el pago. */
+  deposit?: { payUrl: string; amount: number; holdUntil: string } | null;
+};
 
 const ars = (n: number) => `$${n.toLocaleString("es-AR")}`;
 const ini = (name: string) => {
@@ -237,6 +246,7 @@ export function ReservarTab({
         orgName: org.name,
         address: [org.address, org.city].filter(Boolean).join(" · "),
         durationMinutes: pickedItem.durationMinutes ?? picked.durationMinutes,
+        deposit: d.deposit?.payUrl ? { payUrl: d.deposit.payUrl, amount: d.deposit.amount, holdUntil: d.deposit.holdUntil } : null,
       });
       onBooked?.();
     } catch {
@@ -244,6 +254,40 @@ export function ReservarTab({
     } finally {
       setBooking(false);
     }
+  }
+
+  // ---- Turno retenido: falta pagar la seña
+  if (done?.deposit) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center gap-5 overflow-y-auto px-4 pb-4 pt-14 text-center">
+        <div>
+          <h1 className="font-display text-[24px] font-medium leading-tight tracking-[-.01em]">Falta la seña</h1>
+          <p className="mt-1.5 text-[13.5px] text-neutral-400">
+            {done.orgName} pide una seña de <span className="font-medium text-fg">{ars(done.deposit.amount)}</span> para confirmar el turno.
+            Te lo guardamos hasta las {done.deposit.holdUntil.slice(11, 16)}; si no se paga, el horario se libera.
+          </p>
+        </div>
+        <div className="flex w-full flex-col gap-1.5 rounded-lg bg-surface px-4 py-4 text-left shadow-sm">
+          <span className="text-[16px] font-medium">
+            {dayLabel(done.start)} · {hhmm(done.start)}
+          </span>
+          <span className="text-[13.5px] text-neutral-300">
+            {done.provider} · {done.what}
+          </span>
+          <span className="text-[12.5px] text-neutral-400">{[done.orgName, done.address].filter(Boolean).join(" · ")}</span>
+        </div>
+        <div className="mt-auto flex w-full flex-col gap-2.5">
+          <a className={`${BTN_PRIMARY} flex h-11 items-center justify-center`} href={done.deposit.payUrl}>
+            Pagar la seña con Mercado Pago
+          </a>
+          {onBack && (
+            <button className={`${BTN_GHOST} h-11`} onClick={onBack}>
+              Lo pago después (desde Mis turnos)
+            </button>
+          )}
+        </div>
+      </div>
+    );
   }
 
   // ---- Turno reservado
@@ -257,7 +301,7 @@ export function ReservarTab({
         </span>
         <div>
           <h1 className="font-display text-[24px] font-medium leading-tight tracking-[-.01em]">Turno reservado</h1>
-          <p className="mt-1.5 text-[13.5px] text-neutral-400">Te avisamos por mail un día antes.</p>
+          <p className="mt-1.5 text-[13.5px] text-neutral-400">Te mandamos un recordatorio antes del turno.</p>
         </div>
         <div className="flex w-full flex-col gap-1.5 rounded-lg bg-surface px-4 py-4 text-left shadow-sm">
           <span className="text-[16px] font-medium">
@@ -423,6 +467,9 @@ export function ReservarTab({
               : "No hay horarios libres para esto en las próximas semanas."}{" "}
             {onAskKlavdia ? "Pedíselo a Klavdia por el chat o llamá al consultorio." : "Llamá al consultorio para pedir tu turno."}
           </p>
+        )}
+        {org && !loading && days.length === 0 && !error && practices.length > 0 && (
+          <WaitlistJoin organizationId={orgId} providerId={providerId || undefined} />
         )}
 
         {days.length > 0 && (
@@ -665,5 +712,34 @@ function OrgSheet({
         </button>
       </p>
     </Sheet>
+  );
+}
+
+/** Sin horarios: "avisame si se libera uno". Al cancelarse un turno, se le ofrece a la lista. */
+function WaitlistJoin({ organizationId, providerId }: { organizationId: string; providerId?: string }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (msg) return <p className="text-[13.5px] text-neutral-300">{msg}</p>;
+  return (
+    <button
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          const r = await fetch("/api/waitlist", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ organizationId, providerId }),
+          });
+          const j = await r.json();
+          setMsg(r.ok ? j.message : (j.error ?? "No se pudo."));
+        } finally {
+          setBusy(false);
+        }
+      }}
+      className="h-11 rounded-md border border-neutral-800 px-4 text-[14px] text-neutral-200 hover:border-accent-700 light:rounded-full"
+    >
+      Avisame si se libera un turno
+    </button>
   );
 }

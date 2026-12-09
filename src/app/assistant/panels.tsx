@@ -211,7 +211,7 @@ export function TraceView({ nodes, status }: { nodes: TraceNode[]; status: strin
             Workflow suspendido
           </span>
           <span className="text-[12px] leading-normal text-accent-300">
-            No consume recursos mientras espera. Sigue cuando alguien responde desde Slack o el panel, aunque pasen días.
+            No consume recursos mientras espera. Sigue cuando alguien responde desde el panel, aunque pasen días.
           </span>
         </div>
       )}
@@ -219,4 +219,4 @@ export function TraceView({ nodes, status }: { nodes: TraceNode[]; status: strin
   );
 }
 
-export type ApprovalsData = { slackEnabled: boolean; pending: PendingHumanRequest[] };
+export type ApprovalsData = { pending: PendingHumanRequest[] };

@@ -91,12 +91,24 @@ export function StockView({ actor }: { actor: Actor }) {
       <header className="flex shrink-0 flex-wrap items-end gap-x-3.5 gap-y-2 px-4 pb-2 pt-7 sm:px-10">
         <div className="flex flex-col">
           <h2 className="font-display text-[26px] font-medium leading-tight tracking-[-.01em]">Stock</h2>
-          <span className="mt-1.5 text-[14px] text-neutral-400">Productos e insumos · {actor.activeOrg?.name}</span>
+          <span className="mt-1.5 text-[14px] text-neutral-400">Insumos del consultorio, con lotes y vencimientos.</span>
         </div>
         <span className="flex-1" />
-        <button className={BTN} onClick={() => setShowHistory((s) => !s)}>
-          {showHistory ? "Ver productos" : "Historial"}
-        </button>
+        <div className="flex gap-0.5 rounded-lg border border-neutral-800 p-0.5" role="group" aria-label="Vista">
+          {([false, true] as const).map((h) => (
+            <button
+              key={String(h)}
+              type="button"
+              aria-pressed={showHistory === h}
+              onClick={() => setShowHistory(h)}
+              className={`touch-lg h-7 rounded-md px-2.5 text-[12.5px] transition-colors ${
+                showHistory === h ? "bg-accent-800 text-fg" : "text-neutral-400 hover:text-fg"
+              }`}
+            >
+              {h ? "Historial" : "Ver productos"}
+            </button>
+          ))}
+        </div>
         {actor.activeOrg?.canAdmin && (
           <button className={BTN} onClick={() => setShowSettings((s) => !s)}>
             Permisos
@@ -113,7 +125,7 @@ export function StockView({ actor }: { actor: Actor }) {
         {!ov ? (
           <p className="text-[13px] text-neutral-500">Cargando…</p>
         ) : (
-          <div className="flex max-w-[860px] flex-col gap-5">
+          <div className="flex flex-col gap-5">
             {msg && (
               <button onClick={() => setMsg(null)} className="self-start rounded-md bg-surface px-3 py-2 text-left text-[13px] shadow-sm">
                 {msg}
@@ -171,7 +183,7 @@ export function StockView({ actor }: { actor: Actor }) {
                     <button
                       key={f.id}
                       onClick={() => setFilter(f.id)}
-                      className={`touch-lg rounded-pill border px-3 py-1 text-[12px] transition-colors ${
+                      className={`touch-lg h-8 rounded-pill border px-3 text-[12.5px] transition-colors ${
                         filter === f.id ? "border-accent bg-accent text-bg" : "border-neutral-800 text-neutral-400 hover:border-accent-700"
                       }`}
                     >
@@ -179,7 +191,7 @@ export function StockView({ actor }: { actor: Actor }) {
                     </button>
                   ))}
                   <span className="flex-1" />
-                  <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar en el stock" placeholder="Buscar producto o categoría" className={`${FIELD} !w-[240px]`} />
+                  <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar en el stock" placeholder="Buscar producto o categoría" className={`${FIELD} !w-[300px] max-w-full`} />
                 </div>
 
                 {ov.items.length === 0 ? (
@@ -203,6 +215,7 @@ export function StockView({ actor }: { actor: Actor }) {
                       <ItemRow
                         key={i.id}
                         item={i}
+                        soonLots={new Set(ov.expiringSoon.filter((l) => l.itemId === i.id).map((l) => l.lotId))}
                         expanded={open === i.id}
                         onToggle={() => setOpen(open === i.id ? null : i.id)}
                         canManage={canManage}
@@ -225,6 +238,7 @@ export function StockView({ actor }: { actor: Actor }) {
 
 function ItemRow({
   item: i,
+  soonLots,
   expanded,
   onToggle,
   canManage,
@@ -233,6 +247,8 @@ function ItemRow({
   act,
 }: {
   item: StockItem;
+  /** Lotes de este producto que vencen pronto. */
+  soonLots: Set<string>;
   expanded: boolean;
   onToggle: () => void;
   canManage: boolean;
@@ -241,7 +257,8 @@ function ItemRow({
   act: (url: string, method: "POST" | "PATCH", body: object, okMsg?: (r: Record<string, unknown>) => string) => Promise<boolean>;
 }) {
   const nextLot = i.lots.find((l) => !l.expired && l.expiresOn);
-  const status = i.expiredQuantity > 0 ? "Vencido" : i.available === 0 ? "Sin stock" : i.low ? "Stock bajo" : null;
+  const status =
+    i.expiredQuantity > 0 ? "Vencido" : i.available === 0 ? "Sin stock" : soonLots.size > 0 ? "Por vencer" : i.low ? "Stock bajo" : null;
   return (
     <div className={`cl-row border-b border-neutral-800 transition-colors ${expanded ? "rounded-lg bg-surface" : ""}`}>
       <button
@@ -261,28 +278,30 @@ function ItemRow({
           {nextLot?.expiresOn ? fmtDate(nextLot.expiresOn) : i.lots.length ? "sin venc." : "—"}
         </span>
         <span>
-          {status ? (
-            <Pill className={status === "Stock bajo" ? "" : "!border-accent !text-fg"}>{status}</Pill>
-          ) : (
-            <Pill>OK</Pill>
-          )}
+          <StatusPill status={status} />
         </span>
       </button>
 
       {expanded && (
         <div className="flex flex-col gap-3 border-t border-neutral-800 px-4 py-3">
-          <div className={SECTION_TITLE}>Lotes</div>
+          <div className={SECTION_TITLE}>Lotes · primero en vencer, primero en salir</div>
           {i.lots.length === 0 ? (
             <p className="text-[13px] text-neutral-400">Sin lotes con stock.</p>
           ) : (
-            <div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-4 gap-y-1.5 text-[13px]">
+            <div className="grid grid-cols-[minmax(0,1fr)_90px_110px_110px_auto] items-center gap-x-4 gap-y-1.5 text-[13.5px]">
               {i.lots.map((l) => (
                 <div key={l.id} className="contents">
-                  <span className="truncate text-neutral-300">{l.lotCode || "Sin código"}</span>
-                  <span className={l.expired ? "text-fg" : "text-neutral-400"}>
-                    {l.expiresOn ? `${l.expired ? "venció" : "vence"} ${fmtDate(l.expiresOn)}` : "sin fecha de vencimiento"}
+                  <span className="truncate">
+                    {l.lotCode ? `Lote ${l.lotCode}` : "Lote sin código"}
+                    {l.id === nextLot?.id && <span className="text-neutral-500"> · se usa primero</span>}
                   </span>
-                  <span className="tabular-nums">{l.quantity}</span>
+                  <span className="tabular-nums">
+                    {l.quantity} <span className="text-[12px] text-neutral-500">{i.unit}</span>
+                  </span>
+                  <span className="tabular-nums text-neutral-400">{l.expiresOn ? fmtDate(l.expiresOn) : "sin venc."}</span>
+                  <span>
+                    <StatusPill status={l.expired ? "Vencido" : soonLots.has(l.id) ? "Por vencer" : null} />
+                  </span>
                   {canManage ? (
                     <button
                       className={BTN}
@@ -333,6 +352,11 @@ function ItemRow({
       )}
     </div>
   );
+}
+
+/** «OK» en gris; cualquier alerta, resaltada. */
+function StatusPill({ status }: { status: string | null }) {
+  return <Pill className={status ? "!border-accent !text-fg" : ""}>{status ?? "OK"}</Pill>;
 }
 
 function ItemForm({
@@ -406,7 +430,7 @@ function ItemForm({
           <input className={FIELD} value={category} onChange={(e) => setCategory(e.target.value)} />
         </label>
         <label className="flex flex-col gap-1.5 text-[12px] text-neutral-500">
-          Avisar si queda menos de
+          Stock mínimo
           <input className={FIELD} type="number" min={0} value={min} onChange={(e) => setMin(e.target.value)} />
         </label>
       </div>

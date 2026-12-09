@@ -12,9 +12,11 @@
 import { getOrganization, getPatient, getProvider } from "@/lib/db/repo";
 import { getNotifier, toE164, whatsappCredentialsSet } from "@/lib/notify";
 import { sendPushToPatient } from "@/lib/notify/push";
+import { linkUrl, signLink } from "@/lib/auth/action-link";
+import { minutesUntil } from "@/lib/domain/clock";
 import type { Appointment, Organization, Patient, Provider } from "@/lib/domain/types";
 
-const fmtWhen = (iso: string) =>
+export const fmtWhen = (iso: string) =>
   new Date(iso).toLocaleString("es-AR", {
     weekday: "long",
     day: "numeric",
@@ -124,6 +126,39 @@ export async function notifyAppointmentCancelled(appointment: Appointment): Prom
   );
 }
 
+export async function notifyAppointmentRescheduled(previous: Appointment, appointment: Appointment): Promise<void> {
+  await notifyPatient(appointment, "Turno reprogramado — Klavdia", ({ patient, provider, organization }) =>
+    `Hola ${patient.fullName}, tu turno cambió de horario.\n\n` +
+      `Antes: ${fmtWhen(previous.start)}\n` +
+      `Ahora: ${fmtWhen(appointment.start)}\n` +
+      `Profesional: ${provider.name}${provider.specialty ? ` (${provider.specialty})` : ""}\n` +
+      `${whereLine(organization)}\n` +
+      `Motivo: ${appointment.reason}\n\n` +
+      `Si el nuevo horario no te sirve, escribinos o reprogramalo desde la app.`,
+    {
+      push: ({ provider }) => ({
+        title: "Turno reprogramado",
+        body: `Ahora es el ${whenShort(appointment.start)} con ${provider.name}.`,
+      }),
+    },
+  );
+}
+
+/**
+ * Las acciones del recordatorio. Con APP_URL, un link de un toque para confirmar, avisar que no va
+ * (libera el horario para la lista de espera) o contarle al profesional cómo está antes de ir.
+ */
+function reminderActions(appointment: Appointment): string {
+  if (!process.env.APP_URL) return "Si no podés asistir, cancelalo o reprogramalo para liberar el horario.";
+  const link = linkUrl(
+    signLink({ k: "turno", a: appointment.id, exp: Date.now() + Math.max(60, minutesUntil(appointment.start) + 120) * 60_000 }),
+  );
+  return (
+    `Confirmá tu asistencia, avisá si no podés ir o contale a tu profesional cómo estás antes de la consulta:\n${link}\n\n` +
+    `Si no podés ir, avisá: el horario se le ofrece a otro paciente que lo está esperando.`
+  );
+}
+
 export async function notifyAppointmentReminder(appointment: Appointment): Promise<void> {
   await notifyPatient(appointment, "Recordatorio de turno — Klavdia", ({ patient, provider, organization }) =>
     `Hola ${patient.fullName}, te recordamos tu turno.\n\n` +
@@ -131,11 +166,11 @@ export async function notifyAppointmentReminder(appointment: Appointment): Promi
       `Profesional: ${provider.name}${provider.specialty ? ` (${provider.specialty})` : ""}\n` +
       `${whereLine(organization)}\n` +
       `Motivo: ${appointment.reason}\n\n` +
-      `Si no podés asistir, cancelalo o reprogramalo para liberar el horario.`,
+      reminderActions(appointment),
     {
       push: ({ provider }) => ({
         title: "Recordatorio de turno",
-        body: `Mañana: ${whenShort(appointment.start)} con ${provider.name}.`,
+        body: `Tenés turno el ${whenShort(appointment.start)} con ${provider.name}.`,
       }),
       // Plantilla de Meta (utility) con variables {{1}} nombre, {{2}} fecha y hora, {{3}} profesional, {{4}} consultorio.
       whatsapp: ({ patient, provider, organization }) => ({
@@ -146,6 +181,24 @@ export async function notifyAppointmentReminder(appointment: Appointment): Promi
           "3": provider.name,
           "4": organization.name,
         },
+      }),
+    },
+  );
+}
+
+/**
+ * Aviso extra el mismo día, solo para quien suele faltar y todavía no confirmó: "hoy tenés turno,
+ * ¿venís?". Con un toque confirma o libera el horario para la lista de espera.
+ */
+export async function notifyAppointmentNudge(appointment: Appointment): Promise<void> {
+  await notifyPatient(appointment, "Hoy tenés turno — Klavdia", ({ patient, provider, organization }) =>
+    `Hola ${patient.fullName}, hoy tenés turno a las ${appointment.start.slice(11, 16)} con ${provider.name}.\n` +
+      `${whereLine(organization)}\n\n` +
+      reminderActions(appointment),
+    {
+      push: ({ provider }) => ({
+        title: "Hoy tenés turno",
+        body: `A las ${appointment.start.slice(11, 16)} con ${provider.name}. ¿Venís? Tocá para confirmar.`,
       }),
     },
   );

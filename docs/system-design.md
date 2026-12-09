@@ -19,7 +19,7 @@ Además, una vista **Sistema sin IA** que hace las mismas mutaciones a mano.
 ### Requerimientos funcionales
 - Agenda: slots generados desde horarios configurables, reservar / cancelar / reprogramar.
 - Tres roles con vistas y permisos distintos: profesional, secretaría, paciente.
-- Human-in-the-loop durable (Slack o panel de la app) para acciones sensibles.
+- Human-in-the-loop durable (panel de la app) para acciones sensibles.
 - Consulta con dictado: transcripción → nota clínica propuesta → el profesional firma.
 - Caja, precios, ventas y finanzas por consultorio.
 - Stock de insumos por lote con vencimiento (FEFO).
@@ -42,7 +42,6 @@ flowchart LR
     P[Paciente<br/>PWA instalada]
     S[Secretaría<br/>web]
     M[Profesional<br/>web]
-    SL[Slack<br/>botones de aprobación]
   end
 
   subgraph Next["Next.js 16 (App Router) en Vercel"]
@@ -63,7 +62,6 @@ flowchart LR
   end
 
   P & S & M --> UI --> API
-  SL -->|firma HMAC| API
   API --> QA --> DB
   API -->|start / resumeHook| WF
   WF --> LLM
@@ -72,7 +70,6 @@ flowchart LR
   DOM --> DB
   DOM --> MAIL & SMS & PUSH
   CRON --> API
-  WF -->|notifyHuman| SL
 ```
 
 **Idea central:** dos puertas de entrada (agente y vista Sistema) comparten **un solo dominio**.
@@ -92,7 +89,6 @@ caller, no adentro.
 | Acceso a datos | `src/lib/db/repo.ts`, `billing-repo.ts`, `stock-repo.ts`, `slots.ts` | Queries async con `postgres.js`, siempre filtradas por `organization_id` |
 | Auth | `src/lib/auth/` | Sesión HMAC, PIN scrypt, `Actor`, secreto de cron |
 | Notificaciones | `src/lib/notify/` | Proveedor elegido por canal; cae a consola sin credenciales |
-| Slack | `src/lib/slack/` | Bloques Block Kit y cliente |
 
 ## 4. Flujos clave
 
@@ -106,7 +102,6 @@ sequenceDiagram
   participant WF as secretaryWorkflow
   participant LLM as Claude
   participant DB as Postgres
-  participant SL as Slack
   actor H as Profesional
 
   U->>API: mensaje + cookie de sesión
@@ -119,10 +114,8 @@ sequenceDiagram
     WF->>LLM: step (prompt cacheado + tools del rol)
     LLM-->>WF: tool call requestHumanApproval
     WF->>DB: INSERT pending_requests
-    WF->>SL: Block Kit con botones
     WF--)WF: await hook(token = toolCallId) ⏸ suspendido
-    H->>SL: Aprobar
-    SL->>API: POST /api/slack/actions (firma verificada)
+    H->>API: Aprobar (panel)
     API->>WF: resumeHook(token, approved)
     WF->>DB: UPDATE status = resolved
     WF->>LLM: continúa con la respuesta
@@ -131,11 +124,16 @@ sequenceDiagram
 ```
 
 Por qué funciona: el `toolCallId` es el token del hook, así que no hace falta tabla de
-correlación. `pending_requests` en Postgres es la fuente de verdad compartida entre workflow,
-panel y Slack (cada `use step` corre aislado; un `Map` en memoria no se compartiría).
+correlación. `pending_requests` en Postgres es la fuente de verdad compartida entre workflow
+y panel (cada `use step` corre aislado; un `Map` en memoria no se compartiría).
 
 ### 4.2 Consulta con dictado
-1. El navegador transcribe la consulta (`use-speech.ts`).
+1. Transcripción, dos modos:
+   - **Servidor** (con `DEEPGRAM_API_KEY`): el navegador graba audio por tramos de ~1 min cortados en
+     un silencio (`use-recorder.ts`) y los sube a `POST /api/consultations/[id]/audio`. El servidor
+     transcribe con voces separadas (`src/lib/stt/`), descarta el audio y agrega el texto al borrador
+     (si se cae la página, lo dicho no se pierde). Cada frase lleva `voice = bN-K` (tramo N, voz K).
+   - **Navegador** (sin clave): Web Speech API (`use-speech.ts`), como fallback.
 2. El modelo, con `scribe.md`, ordena la transcripción en nota (`motivo/subjetivo/examen/plan`) y
    **propone** acciones (receta, orden, turno, mensaje). Solo lo que se dijo.
 3. El profesional revisa y **firma**. Hasta la firma no se ejecuta nada.
@@ -216,8 +214,7 @@ Defensa en capas, ninguna depende del prompt:
    Ver riesgos.
 
 Autenticación: PIN de 4 dígitos con scrypt + salt; recuperación con código de un solo uso hasheado
-(TTL 10 min, 5 intentos, cooldown 60 s, respuesta idéntica exista o no la cuenta). Slack: firma
-HMAC-SHA256 con ventana de 5 min. Producción: la app **no arranca** sin `AUTH_SECRET` fuerte.
+(TTL 10 min, 5 intentos, cooldown 60 s, respuesta idéntica exista o no la cuenta). Producción: la app **no arranca** sin `AUTH_SECRET` fuerte.
 
 ## 7. Agente y control de costo
 
@@ -240,7 +237,6 @@ flowchart LR
 - El código no conoce el entorno: solo cambia `DATABASE_URL` y `DATABASE_URL_DIRECT`.
 - Usar **pooler** (6543 transacción en runtime, 5432 sesión para migrar). La conexión directa es IPv6-only.
 - `outputFileTracingIncludes` empaqueta los `.md` del agente en el bundle serverless.
-- Slack en dev por túnel `trycloudflare`; en prod, URL estable.
 - **Hoy:** los proyectos Supabase `clavdia-dev` y `clavdia-test` están pausados por inactividad (free tier).
 
 ## 9. Trade-offs principales
@@ -343,3 +339,25 @@ puede reservar solo (según la política de esa clínica).
 - ¿La política se edita desde la vista Sistema solo por `canAdmin`? (propuesta: sí).
 - Antelación mínima y máxima de reserva para el paciente (hoy hay 24 h para cambios).
 - ¿Límite de turnos futuros abiertos por paciente para evitar acaparar slots?
+
+## 13. Recorrido completo: del turno a la consulta (dic 2026)
+
+| Etapa | Qué hay | Dónde |
+| --- | --- | --- |
+| Reserva | Lista de espera: "avisame si se libera algo antes". Al cancelar o reprogramar, el horario se ofrece a los 3 primeros; el primero que lo toma se lo queda | `domain/waitlist.ts`, `domain/patient-journey.ts`, `POST /api/waitlist` |
+| Recordatorio | Link de un toque (firmado, sin login, vence): confirmar, "no puedo ir" (mismas reglas que la app), pre-consulta. Aviso extra el mismo día a quien suele faltar y no confirmó | `auth/action-link.ts`, `app/t/[token]`, `POST /api/t`, cron `reminders` |
+| Pre-consulta | El paciente cuenta motivo, síntomas, medicación, estudios y preguntas. Lo ve el médico y lo recibe el modelo | `appointments.intake` (cifrado) |
+| Agenda del día | Confirmó / contó cómo está / suele faltar, por turno. Sugerencia de duración de turno desde lo medido | `/api/today`, `domain/agenda-insights.ts` |
+| Consulta | Transcripción en servidor con voces separadas; historia previa (propia + otros consultorios con consentimiento) antes de escuchar | `lib/stt/`, `use-recorder.ts`, `consultationView` |
+| Nota | + antecedentes, diagnóstico dicho (CIE-10 sugerido), "a tener en cuenta" (hechos, no interpretaciones) | `scribe.md` |
+| Firma | + actualizar ficha (alergias, antecedentes, medicación), interconsulta con resumen para el colega. Alergias e interacciones sin IA: bloquean hasta reconocerlas | `domain/rx-safety.ts`, `referrals` |
+| Aprobaciones | Atadas al paciente/factura (`subject_id`): no se reutilizan para otro | `approvals/registry.ts` |
+| Consentimiento | El paciente elige qué consultorio ve su historia de los demás | `patient_organizations.share_history` |
+
+Migraciones 0017–0021. Tests: `npm test`.
+
+**Pendiente, fuera del código:**
+- Recetas y órdenes **no son válidas legalmente** hasta integrar un recetario registrado en ReNaPDiS (CUIR).
+- Acuerdo de confidencialidad con el proveedor de transcripción antes de usarlo con pacientes reales.
+- `rx-safety.ts` es una red mínima: reemplazar las tablas por un vademécum con API.
+- El copiloto clínico (hipótesis diagnósticas) no está: es una decisión de producto y regulatoria (ANMAT).

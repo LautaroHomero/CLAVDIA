@@ -1,5 +1,6 @@
 import { actorFromRequest } from "@/lib/auth/actor";
 import { attentionStats } from "@/lib/db/repo";
+import { suggestedMinutes } from "@/lib/domain/agenda-insights";
 
 /** Cuánto tarda realmente cada médico en atender (médico: el suyo; recepción: todo el consultorio). */
 export async function GET(req: Request) {
@@ -12,5 +13,6 @@ export async function GET(req: Request) {
     providerId: actor.role === "medico" ? actor.activeOrg.providerId : undefined,
     days,
   });
-  return Response.json({ days, stats });
+  // Sugerencia de duración de turno cuando lo medido se aleja de lo agendado.
+  return Response.json({ days, stats: stats.map((s) => ({ ...s, suggestedMinutes: suggestedMinutes(s) })) });
 }

@@ -2,7 +2,6 @@ import { resumeHook } from "workflow/api";
 import { getPendingRequest, listPendingRequests } from "@/lib/approvals/registry";
 import type { HumanResponse } from "@/lib/approvals/types";
 import { actorFromRequest } from "@/lib/auth/actor";
-import { isSlackEnabled } from "@/lib/slack/client";
 
 /** Pending human-in-the-loop requests, scoped to the caller's role and org. */
 export async function GET(req: Request) {
@@ -15,7 +14,6 @@ export async function GET(req: Request) {
       : await listPendingRequests(actor.activeOrg?.id);
 
   return Response.json({
-    slackEnabled: isSlackEnabled(),
     role: actor.role,
     pending,
   });
@@ -60,6 +58,9 @@ export async function POST(req: Request) {
     answer: pending.kind === "input" ? (body.answer ?? "") : undefined,
     note: body.note,
     respondedBy: `${actor.name} (${actor.role})`,
+    responderUserId: actor.userId,
+    responderRole: actor.role,
+    responderIsAdmin: Boolean(actor.activeOrg?.canAdmin),
   };
 
   try {

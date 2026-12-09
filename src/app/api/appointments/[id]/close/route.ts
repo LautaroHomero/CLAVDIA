@@ -1,12 +1,13 @@
 import { actorFromRequest } from "@/lib/auth/actor";
-import { getAppointment } from "@/lib/db/repo";
+import { getAppointment, markArrived } from "@/lib/db/repo";
 import { realNowIso } from "@/lib/domain/clock";
 import { closeAppointment } from "@/lib/domain/scheduling";
 
 /**
  * Da por terminado un turno: `{ outcome: "completed" | "no-show" }`.
- * Lo puede hacer el médico dueño del turno, recepción del consultorio o el paciente
- * (solo el suyo y solo cuando ya llegó la hora). Si nadie lo hace, a la hora de empezar
+ * Lo puede hacer el médico dueño del turno o recepción del consultorio. El paciente (solo el
+ * suyo y cuando ya llegó la hora) puede avisar que no fue, o que ya lo atendieron: eso último
+ * lo marca como que vino, y el cierre (que suma a la caja) lo hace el consultorio. Si nadie lo hace, a la hora de empezar
  * se espera 1 h y el sistema lo da por ausente (`closeStaleAppointments`).
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -37,6 +38,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const { outcome } = (await req.json().catch(() => ({}))) as { outcome?: string };
   if (outcome !== "completed" && outcome !== "no-show") {
     return Response.json({ ok: false, error: "Indicá outcome: 'completed' o 'no-show'." }, { status: 400 });
+  }
+
+  // El paciente no da por "atendido" su propio turno (eso suma a la caja): su «ya me atendieron»
+  // queda como que vino, y el consultorio lo cierra. Así tampoco se lo da por ausente solo.
+  if (actor.role === "paciente" && outcome === "completed") {
+    if (appt.status !== "scheduled" && appt.status !== "in-progress") {
+      return Response.json({ ok: false, error: `El turno ya está ${appt.status}.` }, { status: 409 });
+    }
+    await markArrived(id);
+    return Response.json({ ok: true, status: appt.status, arrived: true });
   }
 
   const r = await closeAppointment(id, outcome);

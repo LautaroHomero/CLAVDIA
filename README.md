@@ -3,7 +3,7 @@
 Un **agente de IA para la secretaría de un consultorio médico**. Su comportamiento
 está definido en **archivos de texto plano** (no en código) y toda acción sensible
 —renovar una receta, reembolsar una factura alta, un pedido ambiguo— **pausa el
-workflow y le pide a una persona que apruebe o aclare, por Slack o desde la propia
+workflow y le pide a una persona que apruebe o aclare, desde la propia
 app**, antes de continuar. La pausa es *durable*: el flujo puede quedar esperando
 minutos o días sin consumir recursos y sobrevive a reinicios y redeploys.
 
@@ -26,7 +26,7 @@ Construido para el _Plaude Engineering Challenge_.
 | Paso | Pedido | Dónde está |
 | --- | --- | --- |
 | **1** | UI simple en Next.js para interactuar con el agente | App Router + `useChat` (streaming SSE). [`chat-app.tsx`](src/app/chat-app.tsx) (vista **Asistente**) y [`system-view.tsx`](src/app/system-view.tsx) + `system-calendar/patients/shared` (vista **Sistema**, sin IA: agendar / editar fichas a mano), login en [`login/page.tsx`](src/app/login/page.tsx). |
-| **2** | Agente con `DurableAgent` de Workflow DevKit + paso human-in-the-loop por Slack | [`src/workflows/secretary/workflow.ts`](src/workflows/secretary/workflow.ts) (el `DurableAgent`), [`hooks.ts`](src/workflows/secretary/hooks.ts) + [`request-human.ts`](src/workflows/secretary/request-human.ts) (la suspensión y el reanudado), [`src/app/api/slack/actions/route.ts`](src/app/api/slack/actions/route.ts) (webhook de Slack). |
+| **2** | Agente con `DurableAgent` de Workflow DevKit + paso human-in-the-loop | [`src/workflows/secretary/workflow.ts`](src/workflows/secretary/workflow.ts) (el `DurableAgent`), [`hooks.ts`](src/workflows/secretary/hooks.ts) + [`request-human.ts`](src/workflows/secretary/request-human.ts) (la suspensión y el reanudado), [`src/app/api/approvals/route.ts`](src/app/api/approvals/route.ts) (decisión desde el panel). |
 | **3** | Instrucciones base en texto plano con escenarios que requieren aprobación | [`src/lib/agent/instructions.md`](src/lib/agent/instructions.md) (base) + [`src/lib/agent/roles/*.md`](src/lib/agent/roles) (por rol). |
 | **4** | Email a opentowork@plaude.com con el link del repo | Enviado por separado. |
 
@@ -58,18 +58,17 @@ Usuario escribe en el chat
                               │       ├─ cada tool de dominio              → "use step"  → Postgres (Supabase)
                               │       └─ requestHumanApproval / askHumanInput   (corre en contexto de workflow)
                               │              │
-                              │              ├─ notifyHuman()  "use step"  ─► Slack chat.postMessage (Block Kit)
-                              │              │                             └─► INSERT pending_requests (Postgres)
+                              │              ├─ notifyHuman()  "use step"  ─► INSERT pending_requests (Postgres)
                               │              │
                               │              ▼   humanHook.create({ token: toolCallId })
                               │           await hook       ⏸  EL WORKFLOW SE SUSPENDE (0 CPU, durable)
                               │              ▲
                               │              │  resumeHook(token, { approved | answer, ... })
                               │              │        ┌──────────────────────┴──────────────────────┐
-                              │              │   POST /api/approvals                    POST /api/slack/actions
-                              │              │   (botón del panel de la UI)             (botón de Slack, firma verificada)
+                              │              │   POST /api/approvals
+                              │              │   (botón del panel de la UI)
                               │              │
-                              │              └─ finalizeHuman()  "use step"  ─► edita el mensaje de Slack + UPDATE status='resolved'
+                              │              └─ finalizeHuman()  "use step"  ─► UPDATE status='resolved'
                               │
                               └─ el agente sigue con la respuesta del humano
                                     stream de UIMessageChunks ─► run.readable ─► SSE ─► useChat (UI)
@@ -80,8 +79,7 @@ Usuario escribe en el chat
 - **`"use workflow"`** convierte `secretaryWorkflow` en una función *durable*: sus
   entradas y salidas quedan en un event log y, ante un crash o un deploy nuevo, se
   **re-ejecuta de forma determinística** desde donde estaba.
-- **`"use step"`** marca cada efecto (llamada al modelo, query a la DB, POST a
-  Slack) como un paso *aislado y con reintentos*. Mientras un step corre, el
+- **`"use step"`** marca cada efecto (llamada al modelo, query a la DB, etc.) como un paso *aislado y con reintentos*. Mientras un step corre, el
   workflow **se suspende sin consumir recursos**.
 - **`DurableAgent`** (de `@workflow/ai/agent`) envuelve el loop del AI SDK: cada
   turno del modelo y cada ejecución de tool es un step durable. Escribe la
@@ -99,27 +97,19 @@ que exponen dos tools: **`requestHumanApproval`** (Sí/No + nota) y **`askHumanI
 (texto libre, para aclaraciones).
 
 1. **El token del hook es el `toolCallId`** de la llamada del agente. Es único y
-   determinístico, así que los dos endpoints que reanudan (panel de la UI y
-   webhook de Slack) **no necesitan ninguna tabla de correlación**: reciben el
+   determinístico, así que los dos endpoints que reanudan (el panel de la UI) **no necesitan ninguna tabla de correlación**: reciben el
    token en el payload y llaman `resumeHook(token, …)`.
-2. **`notifyHuman` (step)** postea a Slack con botones Block Kit *y* hace `INSERT`
-   en la tabla `pending_requests`. La fila lleva `run_id`, `kind`, `summary`,
-   `risk_level`, `patient_name`, `requested_by`, y la referencia al mensaje de
-   Slack (`channel` + `ts`) para poder editarlo después.
+2. **`notifyHuman` (step)** hace `INSERT` en la tabla `pending_requests`. La fila
+   lleva `run_id`, `kind`, `summary`, `risk_level`, `patient_name`, `requested_by`.
 3. **La fila vive en Postgres, no en memoria.** Cada `"use step"` corre en una
-   invocación de ruta aislada; un `Map` en memoria no lo verían ni `/api/approvals`
-   ni `/api/slack/actions`. La DB es la fuente de verdad compartida.
-4. **Sin Slack configurado**, el pedido aparece igual en el panel de la app. Slack
-   y el panel son **intercambiables**: el primero que responde gana; el otro, al
-   refrescar, ve que ya está resuelto.
-5. **`finalizeHuman` (step)** reescribe el mensaje de Slack ("Resuelto — Aprobado
-   por …") y marca la fila `resolved`.
+   invocación de ruta aislada; un `Map` en memoria no lo vería `/api/approvals`.
+   La DB es la fuente de verdad compartida.
+4. **El pedido aparece en el panel de la app.** Si dos personas lo ven, la primera
+   que responde gana; la otra, al refrescar, ve que ya está resuelto.
+5. **`finalizeHuman` (step)** marca la fila `resolved`.
 6. **La espera es ilimitada.** El hook puede quedar días suspendido sin costo.
    (Se sacó un `Promise.race` con `sleep()` que dejaba un timer colgado; un límite
    real se implementaría con un `Run.wakeUp()` programado desde afuera.)
-7. **Verificación de firma de Slack**: `/api/slack/actions` valida el header
-   `X-Slack-Signature` (HMAC-SHA256 sobre `v0:timestamp:body`, ventana de 5 min)
-   antes de tocar el workflow.
 
 ### 2.4 Controles de costo del agente
 
@@ -361,9 +351,9 @@ y los chequeos de rol.
 
 | Tool | Roles | Qué hace |
 | --- | --- | --- |
-| `requestHumanApproval` | todos | Suspende el workflow y pide **Sí/No + nota** a una persona (Slack y/o panel). Devuelve `{ approved, note, respondedBy, timedOut }`. Token = `toolCallId`. |
+| `requestHumanApproval` | todos | Suspende el workflow y pide **Sí/No + nota** a una persona (panel). Devuelve `{ approved, note, respondedBy, timedOut }`. Token = `toolCallId`. |
 | `askHumanInput` | todos | Igual pero pide **texto libre** (aclaración): identidad ambigua, dato faltante, intención poco clara. Devuelve `{ answer, respondedBy }`. |
-| `listPendingApprovals` | profesional | Solo lectura: lista la bandeja de pedidos en espera. La decisión se toma con los botones del panel / Slack, no por chat. |
+| `listPendingApprovals` | profesional | Solo lectura: lista la bandeja de pedidos en espera. La decisión se toma con los botones del panel, no por chat. |
 
 ### 5.2 Identificación y ficha
 
@@ -424,7 +414,7 @@ turno y avanza a medida que se atiende. Cada turno guarda `actual_start` /
 | `setConsultationFee` | profesional, recepción | Fija el precio de la consulta estándar. El profesional sobre sí mismo; recepción sobre cualquiera. |
 | `addPriceItem` | profesional, recepción | Agrega una práctica con su precio (ej. "Crioterapia" $30.000). |
 | `getDailyReport` | profesional, recepción | Resumen del día: atendidos / cancelados / pendientes / **recaudado**, con detalle. El profesional ve el suyo; recepción todo el consultorio (o filtra por uno). |
-| `closeDay` | **solo recepción** | Cierre del día: calcula y **guarda** el resumen del consultorio y el de cada profesional (`daily_reports`), y lo **publica en Slack**. Simula lo que en producción dispararía un workflow durable al terminar el último turno. |
+| `closeDay` | **solo recepción** | Cierre del día: calcula y **guarda** el resumen del consultorio y el de cada profesional (`daily_reports`). Simula lo que en producción dispararía un workflow durable al terminar el último turno. |
 
 ### 5.7 Altas (DNI-first, sin PIN a mano)
 
@@ -587,7 +577,7 @@ consultar (o cargar) cualquiera de los tres directamente.
 | `appointment_change_requests` | cambio de turno de un paciente con < 24 h que espera visto bueno del profesional: `kind` (`cancel`/`reschedule`), `new_slot_id`, `status` (`pending`/`approved`/`rejected`). |
 | `invoices`, `lab_results` | facturación y resultados. |
 | `prescription_requests`, `patient_messages` | pedidos de receta y mensajes enviados. |
-| `pending_requests` | **la fila human-in-the-loop** (fuente de verdad compartida por workflow, UI y Slack). |
+| `pending_requests` | **la fila human-in-the-loop** (fuente de verdad compartida por workflow y UI). |
 | `daily_reports` | snapshots del cierre del día (consultorio + por profesional). |
 | `clinic_state` | el "reloj" simulado por profesional/día. |
 | `patient_notices` | los avisos de demora que se le muestran a cada paciente. |
@@ -643,9 +633,6 @@ migración nueva: un archivo `NNNN_algo.sql` en `src/lib/db/migrations/` y
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | — | Credenciales de [twilio.com](https://twilio.com). Si las tres variables de Twilio están seteadas, los mensajes de canal `sms` (hoy, el código de recuperación de PIN por SMS) salen por Twilio; si no, se imprimen en la consola del server. |
 | `TWILIO_FROM` | — | Número de Twilio con capacidad SMS, en formato E.164 (ej. `+14155238886`). Es un recurso distinto del número de WhatsApp, que carga cada consultorio en la app. |
 | `CRON_SECRET` | recomendada | Secreto compartido que valida al cron externo que llama `GET /api/cron/reminders` y `GET /api/cron/regenerate-schedules` (ver más abajo, mismo chequeo en `src/lib/auth/cron.ts`). Sin esto los endpoints quedan sin autenticación (se loguea un warning). |
-| `SLACK_BOT_TOKEN` | — | Bot token (`xoxb-…`). Sin esto, el human-in-the-loop usa solo el panel de la UI. |
-| `SLACK_SIGNING_SECRET` | — | Verifica la firma de los webhooks de Slack. |
-| `SLACK_APPROVAL_CHANNEL` | — | **ID** del canal de aprobaciones (ej. `C0123ABCDE`). |
 
 ### Notificaciones por email y recordatorios de turno
 
@@ -724,44 +711,6 @@ sola entre reinicios del server.
 
 ---
 
-## 9. Conectar Slack (opcional)
-
-1. <https://api.slack.com/apps> → **Create New App** → **From a manifest** → pegá:
-
-   ```json
-   {
-     "display_information": { "name": "CLAVDIA Secretario Médico" },
-     "features": { "bot_user": { "display_name": "clavdia" } },
-     "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.public"] } },
-     "settings": {
-       "interactivity": {
-         "is_enabled": true,
-         "request_url": "https://<tu-host-público>/api/slack/actions"
-       }
-     }
-   }
-   ```
-
-2. **Install to Workspace** → copiá el **Bot User OAuth Token** (`xoxb-…`) → `SLACK_BOT_TOKEN`.
-3. **Basic Information → App Credentials → Signing Secret** → `SLACK_SIGNING_SECRET`.
-4. Creá un canal, invitá al bot (`/invite @clavdia`) y poné su **ID** (canal →
-   _About_ → abajo del todo) en `SLACK_APPROVAL_CHANNEL`.
-5. En local, exponé el puerto y usá esa URL como _Request URL_ de la app:
-
-   ```bash
-   cloudflared tunnel --url http://localhost:3000
-   ```
-
-   La URL de `trycloudflare.com` cambia en cada arranque: hay que actualizar el
-   _Request URL_ de la app cada vez. Para algo estable, deploy a Vercel.
-
-> Ignorá la pantalla de "Install Slack CLI / `slack run`": es para apps Bolt en
-> Socket Mode. Acá Slack llama al webhook HTTP `/api/slack/actions` (ya en el
-> manifiesto). Con este bot **no se chatea** en Slack: solo se aprueba/rechaza con
-> los botones.
-
----
-
 ## 10. Guía de prueba
 
 **Gratis, sin gastar tokens** (login y paneles):
@@ -807,10 +756,10 @@ sola entre reinicios del server.
 
 | # | Entrás como | Escribí | Esperás |
 | --- | --- | --- | --- |
-| A1 | Recepción `1234` | `Llamó Jorge Fernández, DNI 20.999.888, quiere renovar la receta de Apixabán.` | Busca al paciente, briefing, "⏸ esperando a una persona". Aparece la tarjeta en el panel y en Slack. **Apretá Aprobar** → el chat sigue solo y registra la renovación. |
+| A1 | Recepción `1234` | `Llamó Jorge Fernández, DNI 20.999.888, quiere renovar la receta de Apixabán.` | Busca al paciente, briefing, "⏸ esperando a una persona". Aparece la tarjeta en el panel. **Apretá Aprobar** → el chat sigue solo y registra la renovación. |
 | A2 | Recepción | `Una Gómez quiere cancelar su turno de mañana, no sé si María o Mario.` | `askHumanInput` (homónimos). Respondé en el panel. |
 | A3 | Recepción | `Alta de profesional: Dr. Bruno Vega, DNI 27.111.222, bruno.vega@clavdia.test, tel 11-5555-9090, traumatología, consultorio 6.` | `registerProfessional` (DNI nuevo) → crea profesional + `membership` + agenda, **sin PIN**. Entra con DNI/email + "Olvidé mi PIN". |
-| A4 | Recepción | `Recaudación de hoy del consultorio.` → luego `Cerrá el día.` | `getDailyReport` (total + por profesional) → `closeDay` (guarda + publica en Slack). |
+| A4 | Recepción | `Recaudación de hoy del consultorio.` → luego `Cerrá el día.` | `getDailyReport` (total + por profesional) → `closeDay` (guarda el resumen). |
 | B1 | Dra. Ruiz `2468` | (o botón "Iniciar atención") `Que pase el que sigue.` | `startAttention`; Mario Gómez 🎂 queda "en atención". |
 | B2 | Dra. Ruiz | `Se me complicó con Mario, avisá que me atraso unos 20 minutos.` | `warnDelay` → aviso tentativo a María y Jorge. |
 | B3 | Dra. Ruiz | `Terminé. Le hice una práctica, en total 50 minutos.` | `finishAttention(50)` → agenda **+20**; "avisé a María y a Jorge". |
@@ -847,7 +796,6 @@ src/
 │   └── api/
 │       ├── chat/route.ts            start(secretaryWorkflow, [messages, actor]) + stream SSE
 │       ├── approvals/route.ts       GET pendientes (scope por rol) · POST decisión → resumeHook
-│       ├── slack/actions/route.ts   webhook de Slack (firma verificada) → resumeHook
 │       ├── agenda/route.ts          estado vivo de la agenda — vista Asistente (role-aware)
 │       ├── calendar/route.ts        mini-calendario — vista Asistente (role-aware)
 │       ├── system/route.ts          datos de la vista Sistema (agenda org-wide + fichas + pedidos de cambio)
@@ -894,7 +842,6 @@ src/
     │   └── appointment-view.ts      manageFlags (qué puede hacer el actor a mano) + vista de pedidos de cambio
     ├── approvals/{types.ts,registry.ts}   la fila pending_requests
     ├── notify/index.ts                    envío de emails y SMS (proveedor por canal: log · resend (email) · twilio (sms); WhatsApp pendiente)
-    └── slack/{client.ts,blocks.ts}        Block Kit + verificación de firma
 ```
 
 ---
@@ -904,7 +851,7 @@ src/
 - **El criterio del agente está en Markdown, no en el código.** Es el corazón del
   challenge: cambiar cuándo se pide aprobación no debería requerir un deploy.
 - **La fila human-in-the-loop está en la DB, no en memoria.** Los `"use step"` del
-  Workflow DevKit corren en rutas aisladas; la UI y el webhook de Slack necesitan
+  Workflow DevKit corren en rutas aisladas; la UI necesita
   ver lo mismo. Esto además arregla el bug de "el panel aparece vacío".
 - **El token del hook = `toolCallId`.** Elimina toda la tabla de correlación entre
   "pedido" y "corrida suspendida".
@@ -962,7 +909,6 @@ src/
 | "Hoy" y la agenda se anclan a la hora del arranque; el reloj lo mueve el profesional | Reloj real + workflow `sleep()` para el cierre del día y la detección automática de demoras |
 | Contabilidad de tokens a `console.info` | Métrica agregada por consultorio → billing / límites |
 | Datos de paciente ficticios | Historia clínica real: auditoría, cifrado en reposo, RBAC fino, HIPAA/HDS |
-| Túnel `trycloudflare` para Slack | Deploy en Vercel con URL estable |
 
 El agente hace **tareas administrativas** y escala todo lo clínico. No sustituye
 criterio médico.

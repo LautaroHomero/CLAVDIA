@@ -25,6 +25,9 @@ export interface Organization {
 export interface OrgRef {
   id: string;
   name: string;
+  /** Rol de la persona del equipo en ese consultorio (selector de consultorio). */
+  role?: StaffRole;
+  canAdmin?: boolean;
 }
 
 /** A staff user's active organization for the session. */
@@ -104,6 +107,10 @@ export interface Appointment {
   finishedAt?: string;
   /** Cuándo llegó al consultorio (sala de espera). Solo tiene sentido mientras el turno está "scheduled". */
   arrivedAt?: string;
+  /** El paciente avisó desde la app que está en camino (UTC ISO). */
+  onTheWayAt?: string;
+  /** Retenido esperando la seña online hasta esta hora local; si vence sin pago se libera. */
+  paymentHoldUntil?: ISODateTime;
   createdVia: "agent" | "front-desk";
 }
 
@@ -186,6 +193,8 @@ export interface Slot {
   providerId: string;
   start: ISODateTime;
   durationMinutes: number;
+  /** Descanso que sigue a este horario. */
+  breakMinutes?: number;
   taken: boolean;
 }
 

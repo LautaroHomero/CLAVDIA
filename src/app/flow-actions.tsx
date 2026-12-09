@@ -26,18 +26,33 @@ export function FlowActions({
   who,
   flow,
   actions,
+  settled,
+  onCharge,
   onDone,
 }: {
   id: string;
   who: string;
   flow: string;
   actions: FlowTarget[];
+  /** Ya tiene un cobro (no solo seña). */
+  settled?: boolean;
+  /** Recepción cobra: "Atendido" abre el cobro (y lo cierra al confirmar). */
+  onCharge?: (kind: "cobro" | "seña", complete: boolean) => void;
   onDone: (error?: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const primary = PRIMARY[flow] && actions.includes(PRIMARY[flow]!) ? PRIMARY[flow]! : null;
   const more = actions.filter((t) => t !== primary);
-  if (!primary && more.length === 0) return null;
+  // Cobros: atendido = cobrar; antes de atender se puede cobrar una seña o el total.
+  const chargePrimary = onCharge && !settled && (primary === "completed" || flow === "completed");
+  const chargeMore: { label: string; kind: "cobro" | "seña" }[] =
+    onCharge && !settled && (flow === "scheduled" || flow === "waiting")
+      ? [
+          { label: "Cobrar seña", kind: "seña" },
+          { label: "Cobrar ahora", kind: "cobro" },
+        ]
+      : [];
+  if (!primary && more.length === 0 && !chargePrimary) return null;
 
   async function go(to: FlowTarget) {
     if (to === "cancelled" && !window.confirm(`¿Cancelar el turno de ${who}? Se libera el horario.`)) return;
@@ -59,12 +74,18 @@ export function FlowActions({
 
   return (
     <div className="flex items-center gap-2">
-      {primary && (
-        <button disabled={busy} onClick={() => go(primary)} className={`${BTN_PRIMARY} touch-lg h-9`}>
-          {LABEL[primary]}
+      {chargePrimary ? (
+        <button disabled={busy} onClick={() => onCharge!("cobro", primary === "completed")} className={`${BTN_PRIMARY} touch-lg h-9`}>
+          {primary === "completed" ? "Atendido y cobrar" : "Cobrar"}
         </button>
+      ) : (
+        primary && (
+          <button disabled={busy} onClick={() => go(primary)} className={`${BTN_PRIMARY} touch-lg h-9`}>
+            {LABEL[primary]}
+          </button>
+        )
       )}
-      {more.length > 0 && (
+      {(more.length > 0 || chargeMore.length > 0 || (chargePrimary && primary === "completed")) && (
         <details className="relative">
           <summary
             className={`${BTN_GHOST} touch-lg h-9 cursor-pointer list-none select-none ${busy ? "pointer-events-none opacity-40" : ""}`}
@@ -73,6 +94,31 @@ export function FlowActions({
             Más
           </summary>
           <div className="absolute right-0 z-20 mt-1.5 flex min-w-44 flex-col rounded-lg border border-neutral-800 bg-surface p-1 shadow-md">
+            {chargeMore.map((c) => (
+              <button
+                key={c.label}
+                disabled={busy}
+                onClick={(e) => {
+                  (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open");
+                  onCharge!(c.kind, false);
+                }}
+                className="touch-lg !justify-start rounded-md px-3 py-2 text-left text-[13.5px] text-neutral-200 hover:bg-accent-900"
+              >
+                {c.label}
+              </button>
+            ))}
+            {chargePrimary && primary === "completed" && (
+              <button
+                disabled={busy}
+                onClick={(e) => {
+                  (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open");
+                  void go("completed");
+                }}
+                className="touch-lg !justify-start rounded-md px-3 py-2 text-left text-[13.5px] text-neutral-200 hover:bg-accent-900"
+              >
+                Atendido, cobrar después
+              </button>
+            )}
             {more.map((t) => (
               <button
                 key={t}

@@ -77,7 +77,7 @@
   --cl-n300: #333333;
   --cl-n400: #6b6b6b;
   --cl-n500: #707070;
-  --cl-n600: #8f8f8f;
+  --cl-n600: #adadad;
   --cl-n700: #d4d4d4;
   --cl-n800: #ebebeb;
   --cl-n900: #f4f4f4;
@@ -385,6 +385,15 @@ textarea:focus-visible {
   .cl-row:hover::before {
     transform: scaleY(1);
   }
+}
+/* Fila elegida (lista de pacientes): queda corrida y con la barra a la vista. */
+.cl-row.cl-row-sel {
+  padding-left: 12px;
+}
+.cl-row.cl-row-sel::before {
+  top: 6px;
+  bottom: 6px;
+  transform: scaleY(1);
 }
 /* Línea de la cabecera: se dibuja de izquierda a derecha al entrar. */
 .cl-hl {

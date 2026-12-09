@@ -27,7 +27,19 @@ import type {
 import { todayIso, STALE_APPOINTMENT_MINUTES, demoHalfHourFloor, realNowIso, shiftIso } from "@/lib/domain/clock";
 import { catalogPriceForReason, upsertProviderCatalogPrice } from "./billing-repo";
 import { getSql } from "./connection";
-import { DEFAULT_SLOT_MINUTES, DEFAULT_WINDOW_DAYS, MIN_WINDOW_DAYS, desiredSlots, validateWindows } from "./slots";
+import {
+  DEFAULT_BREAK_MINUTES,
+  DEFAULT_SLOT_MINUTES,
+  DEFAULT_WINDOW_DAYS,
+  MIN_WINDOW_DAYS,
+  desiredSlots,
+  mergeWindows,
+  overlapsBusy,
+  resolveDayWindows,
+  slotsNeeded,
+  validateTiming,
+  validateWindows,
+} from "./slots";
 
 type Row = Record<string, unknown>;
 const uid = (p: string) => `${p}_${randomUUID().slice(0, 8)}`;
@@ -83,6 +95,8 @@ const toAppointment = (r: Row): Appointment => ({
   startedAt: (r.started_at as string) ?? undefined,
   finishedAt: (r.finished_at as string) ?? undefined,
   arrivedAt: (r.arrived_at as string) ?? undefined,
+  onTheWayAt: (r.on_the_way_at as string) ?? undefined,
+  paymentHoldUntil: (r.payment_hold_until as string) ?? undefined,
   createdVia: r.created_via as Appointment["createdVia"],
 });
 
@@ -91,6 +105,7 @@ const toSlot = (r: Row): Slot => ({
   providerId: r.provider_id as string,
   start: r.start as string,
   durationMinutes: Number(r.duration_minutes),
+  breakMinutes: Number(r.break_minutes ?? 0),
   taken: Boolean(r.taken),
 });
 
@@ -167,6 +182,22 @@ export async function createOrganization(input: {
   return (await getOrganization(id))!;
 }
 
+/**
+ * Deshace un alta de consultorio que falló a mitad de camino (onboarding): borra lo que se
+ * llegó a crear. Solo para un consultorio recién creado, sin turnos ni pacientes.
+ */
+export async function discardNewOrganization(orgId: string): Promise<void> {
+  await getSql().begin(async (tx) => {
+    const [used] = (await tx`SELECT 1 FROM appointments WHERE organization_id = ${orgId} LIMIT 1`) as unknown as Row[];
+    if (used) return;
+    await tx`DELETE FROM slots WHERE organization_id = ${orgId}`;
+    await tx`DELETE FROM provider_schedule_rules WHERE organization_id = ${orgId}`;
+    await tx`DELETE FROM memberships WHERE organization_id = ${orgId}`;
+    await tx`DELETE FROM providers WHERE organization_id = ${orgId}`;
+    await tx`DELETE FROM organizations WHERE id = ${orgId}`;
+  });
+}
+
 export async function setOrgWhatsApp(orgId: string, whatsappFrom: string): Promise<void> {
   await getSql()`UPDATE organizations SET whatsapp_from = ${whatsappFrom} WHERE id = ${orgId}`;
 }
@@ -175,10 +206,39 @@ export async function setOrgPatientBooking(orgId: string, mode: PatientBooking):
   await getSql()`UPDATE organizations SET patient_booking = ${mode} WHERE id = ${orgId}`;
 }
 
-export async function organizationNameTaken(name: string): Promise<boolean> {
+export async function organizationNameTaken(name: string, exceptId = ""): Promise<boolean> {
   const t = normName(name);
-  const rows = (await getSql()`SELECT name FROM organizations`) as unknown as Row[];
+  const rows = (await getSql()`SELECT name FROM organizations WHERE id <> ${exceptId}`) as unknown as Row[];
   return rows.some((r) => normName(r.name as string) === t);
+}
+
+/** Datos públicos del consultorio (los que ve el paciente al reservar). El slug no cambia. */
+export async function updateOrganization(
+  id: string,
+  data: { name: string; address: string; city: string; phone: string; hours: string },
+): Promise<void> {
+  await getSql()`
+    UPDATE organizations
+    SET name = ${data.name}, address = ${data.address}, city = ${data.city}, phone = ${data.phone}, hours = ${data.hours}
+    WHERE id = ${id}`;
+}
+
+/**
+ * Datos propios de una persona del equipo. El nombre se copia a sus agendas (providers) en todos
+ * los consultorios; la especialidad, solo a la del profesional indicado. El DNI no se toca.
+ */
+export async function updateStaffProfile(
+  userId: string,
+  data: { name: string; email: string; phone: string; providerId?: string; specialty?: string },
+): Promise<void> {
+  await getSql().begin(async (tx) => {
+    await tx`UPDATE users SET name = ${data.name}, email = ${normEmail(data.email)}, phone = ${data.phone} WHERE id = ${userId}`;
+    await tx`UPDATE providers SET name = ${data.name}
+      WHERE id IN (SELECT provider_id FROM memberships WHERE user_id = ${userId} AND provider_id IS NOT NULL)`;
+    if (data.providerId && data.specialty) {
+      await tx`UPDATE providers SET specialty = ${data.specialty} WHERE id = ${data.providerId}`;
+    }
+  });
 }
 
 /**
@@ -297,6 +357,35 @@ export const normPhone = (s: string): string => s.replace(/\D/g, "").slice(-8);
 export async function getUserByPatientId(patientId: string): Promise<User | undefined> {
   const [r] = (await getSql()`SELECT * FROM users WHERE patient_id = ${patientId}`) as unknown as Row[];
   return r ? toUser(r) : undefined;
+}
+
+/**
+ * La cuenta de acceso del paciente copia nombre, email, teléfono y DNI de su ficha: si la ficha
+ * cambia, se actualiza también, si no "Olvidé mi PIN" y el ingreso por DNI siguen usando los datos
+ * viejos. Un cambio de email o teléfono anula los códigos de recuperación pendientes.
+ */
+export async function syncPatientLogin(
+  patientId: string,
+  v: { name: string; email: string; phone: string; dni: string },
+  contactChanged: boolean,
+): Promise<void> {
+  const sql = getSql();
+  const [u] = (await sql`SELECT id FROM users WHERE patient_id = ${patientId}`) as unknown as Row[];
+  if (!u) return;
+  await sql`
+    UPDATE users SET name = ${v.name.trim()}, email = ${normEmail(v.email)}, phone = ${v.phone.trim()}, dni = ${v.dni.trim()}
+    WHERE id = ${u.id as string}`;
+  if (contactChanged) {
+    await sql`UPDATE pin_reset_codes SET consumed_at = ${new Date().toISOString()} WHERE user_id = ${u.id as string} AND consumed_at IS NULL`;
+  }
+}
+
+/** ¿Hay OTRA cuenta (distinta de la de este paciente) con ese email? */
+export async function emailTakenByOther(email: string, patientId: string): Promise<boolean> {
+  const t = normEmail(email);
+  const rows = (await getSql()`
+    SELECT 1 FROM users WHERE lower(trim(email)) = ${t} AND (patient_id IS NULL OR patient_id <> ${patientId})`) as unknown as Row[];
+  return rows.length > 0;
 }
 
 export async function getUserByName(
@@ -694,10 +783,17 @@ export async function replaceWeeklyScheduleRules(
       throw new Error(`Día de la semana inválido: ${r.weekday}.`);
     }
   }
+  const merged: typeof rules = [];
   for (let weekday = 0; weekday <= 6; weekday++) {
-    const err = validateWindows(rules.filter((r) => r.weekday === weekday));
-    if (err) throw new Error(err);
+    const day = rules.filter((r) => r.weekday === weekday);
+    // Cada horario tiene que ser válido por sí solo; los que se pisan se unen (no es un error).
+    for (const w of day) {
+      const err = validateWindows([w]);
+      if (err) throw new Error(err);
+    }
+    merged.push(...mergeWindows(day).map((w) => ({ weekday, ...w })));
   }
+  rules = merged;
 
   const sql = getSql();
   await sql.begin(async (tx) => {
@@ -754,9 +850,12 @@ export async function setScheduleOverrideForDate(
   spec: { closed: true } | { windows: { startTime: string; endTime: string }[] },
 ): Promise<ScheduleOverride> {
   if ("windows" in spec) {
-    if (spec.windows.length === 0) throw new Error("Indicá al menos una franja, o marcá el día como cerrado.");
-    const err = validateWindows(spec.windows);
-    if (err) throw new Error(err);
+    if (spec.windows.length === 0) throw new Error("Indicá al menos un horario, o marcá el día como cerrado.");
+    for (const w of spec.windows) {
+      const err = validateWindows([w]);
+      if (err) throw new Error(err);
+    }
+    spec = { windows: mergeWindows(spec.windows) };
   }
 
   const sql = getSql();
@@ -787,6 +886,21 @@ export async function clearScheduleOverrideForDate(providerId: string, date: str
   await getSql()`DELETE FROM provider_schedule_overrides WHERE provider_id = ${providerId} AND date = ${date}`;
 }
 
+export async function getSlotTiming(providerId: string): Promise<{ slotMinutes: number; breakMinutes: number }> {
+  const [r] = (await getSql()`SELECT slot_minutes, break_minutes FROM providers WHERE id = ${providerId}`) as unknown as Row[];
+  return {
+    slotMinutes: Number(r?.slot_minutes ?? DEFAULT_SLOT_MINUTES),
+    breakMinutes: Number(r?.break_minutes ?? DEFAULT_BREAK_MINUTES),
+  };
+}
+
+/** Guarda la duración y el descanso. Después hay que correr `regenerateProviderSlots`. */
+export async function setSlotTiming(providerId: string, slotMinutes: number, breakMinutes: number): Promise<void> {
+  const error = validateTiming(slotMinutes, breakMinutes);
+  if (error) throw new Error(error);
+  await getSql()`UPDATE providers SET slot_minutes = ${slotMinutes}, break_minutes = ${breakMinutes} WHERE id = ${providerId}`;
+}
+
 /**
  * Reconcilia los `slots` materializados de un profesional con su horario
  * configurado (patrón semanal + overrides), para la ventana
@@ -808,46 +922,62 @@ export async function regenerateProviderSlots(
   // Cambió el horario de este profesional: que el próximo pedido vuelva a reconciliar.
   for (const k of dateCheckedAt.keys()) if (k.startsWith(providerId + "|")) dateCheckedAt.delete(k);
 
-  const [rules, overrides] = await Promise.all([
+  const sql = getSql();
+  const range = [fromDate + "T00:00:00", toDateExclusive + "T00:00:00"] as const;
+  const [rules, overrides, timing, existing, appointments] = await Promise.all([
     listWeeklyScheduleRules(providerId),
     listScheduleOverrides(providerId, { from: fromDate, to: toDateExclusive }),
+    getSlotTiming(providerId),
+    sql`SELECT id, start, taken, duration_minutes, break_minutes FROM slots
+        WHERE provider_id = ${providerId} AND start >= ${range[0]} AND start < ${range[1]}` as unknown as Promise<Row[]>,
+    sql`SELECT start, duration_minutes FROM appointments
+        WHERE provider_id = ${providerId} AND status IN ('scheduled', 'in-progress')
+          AND start >= ${range[0]} AND start < ${range[1]}` as unknown as Promise<Row[]>,
   ]);
-  const desired = desiredSlots(providerId, rules, overrides, { fromDate, notBeforeToday: nowIso, days });
+  const { slotMinutes, breakMinutes } = timing;
+  const busy = appointments.map((a) => ({ start: a.start as string, durationMinutes: Number(a.duration_minutes) }));
+  // Un turno ya dado manda: si cambió la duración, no se ofrece nada que lo pise.
+  const desired = desiredSlots(providerId, rules, overrides, {
+    fromDate,
+    notBeforeToday: nowIso,
+    days,
+    slotMinutes,
+    breakMinutes,
+  }).filter((s) => !overlapsBusy(s.start, slotMinutes, breakMinutes, busy));
   const desiredIds = new Set(desired.map((s) => s.id));
-  // Sin el corte de "a partir de ahora" — solo para juzgar turnos YA TOMADOS
-  // contra el horario configurado; si no, un turno de hoy más temprano que
-  // "ahora" se marcaría como "conflicto" únicamente por haber pasado la hora,
-  // no porque el horario lo excluya.
-  const scheduleIds = new Set(
-    desiredSlots(providerId, rules, overrides, { fromDate, notBeforeToday: fromDate + "T00:00:00", days }).map(
-      (s) => s.id,
-    ),
-  );
 
-  const sql = getSql();
-  const existing = (await sql`
-    SELECT id, taken FROM slots
-    WHERE provider_id = ${providerId}
-      AND start >= ${fromDate + "T00:00:00"} AND start < ${toDateExclusive + "T00:00:00"}`) as unknown as Row[];
-  const existingIds = new Set(existing.map((r) => r.id as string));
+  // Un slot libre que quedó con la medida anterior se borra y se vuelve a crear.
+  const stale = (r: Row) =>
+    !desiredIds.has(r.id as string) || Number(r.duration_minutes) !== slotMinutes || Number(r.break_minutes) !== breakMinutes;
+  const toDelete = existing.filter((r) => !Boolean(r.taken) && stale(r)).map((r) => r.id as string);
+  const deleted = new Set(toDelete);
+  const kept = new Set(existing.map((r) => r.id as string).filter((id) => !deleted.has(id)));
+  const toInsert = desired.filter((s) => !kept.has(s.id));
 
-  const toInsert = desired.filter((s) => !existingIds.has(s.id));
-  const toDelete = existing.filter((r) => !Boolean(r.taken) && !desiredIds.has(r.id as string)).map((r) => r.id as string);
-  const conflicts = existing.filter((r) => Boolean(r.taken) && !scheduleIds.has(r.id as string)).length;
+  // Conflicto = turno tomado que quedó fuera de las franjas de atención (no por haber pasado la hora).
+  const conflicts = existing.filter((r) => {
+    if (!Boolean(r.taken)) return false;
+    const start = r.start as string;
+    const date = start.slice(0, 10);
+    const time = start.slice(11, 16);
+    const windows = resolveDayWindows(new Date(`${date}T12:00:00`).getDay(), date, rules, overrides);
+    return !windows.some((w) => time >= w.startTime && time < w.endTime);
+  }).length;
 
   // Lo normal es que no haya nada que cambiar: sin transacción (BEGIN/COMMIT son dos viajes a la base).
   if (toDelete.length > 0 || toInsert.length > 0) await sql.begin(async (tx) => {
-    if (toDelete.length > 0) await tx`DELETE FROM slots WHERE id = ANY(${toDelete})`;
+    if (toDelete.length > 0) await tx`DELETE FROM slots WHERE id = ANY(${toDelete}) AND taken = 0`;
     if (toInsert.length > 0) {
       const rows = toInsert.map((s) => ({
         id: s.id,
         organization_id: organizationId,
         provider_id: s.providerId,
         start: s.start,
-        duration_minutes: DEFAULT_SLOT_MINUTES,
+        duration_minutes: slotMinutes,
+        break_minutes: breakMinutes,
         taken: 0,
       }));
-      await tx`INSERT INTO slots ${tx(rows)}`;
+      await tx`INSERT INTO slots ${tx(rows)} ON CONFLICT (id) DO NOTHING`;
     }
   });
 
@@ -952,7 +1082,19 @@ export async function createProfessional(args: {
 }): Promise<{ provider: Provider; userId: string; reusedUser: boolean }> {
   const sql = getSql();
   const providerId = uid("prov");
-  const existingUser = (await getUserByDni(args.dni)) ?? (await getUserByEmail(args.email));
+  const byDni = await getUserByDni(args.dni);
+  const byEmail = await getUserByEmail(args.email);
+  // Mismo DNI y mismo email tienen que ser la misma persona; si no, no se mezcla una cuenta ajena.
+  if (byDni && byEmail && byDni.id !== byEmail.id) {
+    throw new Error("Ese DNI y ese email son de cuentas distintas. Revisá los datos.");
+  }
+  if (!byDni && byEmail && byEmail.dni && bareDni(byEmail.dni) !== bareDni(args.dni)) {
+    throw new Error("Ese email ya es de otra persona (otro DNI).");
+  }
+  const existingUser = byDni ?? byEmail;
+  if (existingUser && existingUser.role === "paciente") {
+    throw new Error("Ese DNI o email es de una cuenta de paciente; un profesional necesita otra cuenta.");
+  }
   const userId = existingUser?.id ?? uid("u");
   const reusedUser = Boolean(existingUser);
 
@@ -1316,9 +1458,10 @@ function keepFittingSlots(slots: Slot[], minMinutes?: number): Slot[] {
   if (!minMinutes) return slots;
   const free = new Set(slots.map((x) => `${x.providerId}|${x.start}`));
   return slots.filter((x) => {
-    const n = slotsNeeded(minMinutes, x.durationMinutes);
+    const rest = x.breakMinutes ?? 0;
+    const n = slotsNeeded(minMinutes, x.durationMinutes, rest);
     for (let k = 1; k < n; k++) {
-      if (!free.has(`${x.providerId}|${shiftIso(x.start, k * x.durationMinutes)}`)) return false;
+      if (!free.has(`${x.providerId}|${shiftIso(x.start, k * (x.durationMinutes + rest))}`)) return false;
     }
     return true;
   });
@@ -1398,11 +1541,6 @@ export async function getLabResultsForPatient(patientId: string, orgId?: string)
 // Mutations
 // ---------------------------------------------------------------------------
 
-/** Cuántos slots seguidos ocupa una práctica de `minutes` sobre slots de `slotMinutes`. */
-export function slotsNeeded(minutes: number | null | undefined, slotMinutes: number): number {
-  return minutes && minutes > slotMinutes ? Math.ceil(minutes / slotMinutes) : 1;
-}
-
 export async function bookSlot(args: {
   organizationId: string;
   patientId: string;
@@ -1421,9 +1559,10 @@ export async function bookSlot(args: {
     if (Boolean(slot.taken)) throw new Error(`El horario ${args.slotId} ya está ocupado.`);
     if ((slot.start as string) < realNowIso()) throw new Error(`El horario ${args.slotId} ya pasó.`);
     const slotMinutes = Number(slot.duration_minutes);
-    const n = slotsNeeded(args.durationMinutes, slotMinutes);
+    const rest = Number(slot.break_minutes ?? 0);
+    const n = slotsNeeded(args.durationMinutes, slotMinutes, rest);
     // Todos los slots que cubre la práctica, bloqueados dentro de la misma transacción.
-    const starts = Array.from({ length: n }, (_, k) => shiftIso(slot.start as string, k * slotMinutes));
+    const starts = Array.from({ length: n }, (_, k) => shiftIso(slot.start as string, k * (slotMinutes + rest)));
     if (n > 1) {
       const covered = (await tx`
         SELECT id, start, taken FROM slots
@@ -1437,7 +1576,7 @@ export async function bookSlot(args: {
     await tx`
       INSERT INTO appointments (id, organization_id, patient_id, provider_id, start, duration_minutes, reason, status, created_via, item_id)
       VALUES (${id}, ${args.organizationId}, ${args.patientId}, ${slot.provider_id as string}, ${slot.start as string},
-              ${n * slotMinutes}, ${args.reason}, 'scheduled', ${args.createdVia ?? "agent"}, ${args.itemId ?? null})`;
+              ${n * slotMinutes + (n - 1) * rest}, ${args.reason}, 'scheduled', ${args.createdVia ?? "agent"}, ${args.itemId ?? null})`;
   });
   return (await getAppointment(id))!;
 }
@@ -1500,13 +1639,14 @@ export async function createPrescriptionRequest(args: {
   decision: "approved" | "denied";
   decidedBy?: string;
   note?: string;
+  consultationId?: string;
 }): Promise<PrescriptionRequest> {
   const id = uid("rx");
   const requestedAt = new Date().toISOString();
   const status = args.decision === "approved" ? "approved" : "denied";
   await getSql()`
-    INSERT INTO prescription_requests (id, organization_id, patient_id, medication, requested_at, status, decided_by, note)
-    VALUES (${id}, ${args.organizationId}, ${args.patientId}, ${args.medication}, ${requestedAt}, ${status}, ${args.decidedBy ?? null}, ${args.note ?? null})`;
+    INSERT INTO prescription_requests (id, organization_id, patient_id, medication, requested_at, status, decided_by, note, consultation_id)
+    VALUES (${id}, ${args.organizationId}, ${args.patientId}, ${args.medication}, ${requestedAt}, ${status}, ${args.decidedBy ?? null}, ${args.note ?? null}, ${args.consultationId ?? null})`;
   return {
     id,
     patientId: args.patientId,
@@ -1608,7 +1748,15 @@ export async function closeStaleAppointments(force = false): Promise<number> {
   if (rows.length > 0) {
     await sql`UPDATE patient_notices SET resolved = 1 WHERE appointment_id = ANY(${rows.map((r) => r.id as string)})`;
   }
-  return rows.length;
+  // Turnos retenidos esperando la seña online que no se pagó a tiempo: se cancelan y se libera el horario.
+  const held = (await sql`
+    SELECT id FROM appointments WHERE status = 'scheduled' AND payment_hold_until IS NOT NULL AND payment_hold_until < ${realNowIso()}`) as unknown as Row[];
+  for (const h of held) {
+    await cancelAppointmentById(h.id as string);
+    await sql`UPDATE appointments SET payment_hold_until = NULL WHERE id = ${h.id as string}`;
+    await sql`UPDATE payment_intents SET status = 'expired' WHERE appointment_id = ${h.id as string} AND status = 'pending'`;
+  }
+  return rows.length + held.length;
 }
 
 /** El paciente llegó: entra a la sala de espera (no cambia el estado del turno). */
@@ -1637,20 +1785,29 @@ export interface ProviderDayReport {
   providerId: string;
   providerName: string;
   specialty: string;
-  attended: { patient: string; reason: string; time: string; price: number }[];
+  /** Atendidos del día con lo esperado y lo cobrado (señas incluidas). `settled` = tiene un cobro, no solo seña. */
+  attended: { appointmentId: string; patient: string; reason: string; time: string; expected: number; charged: number; settled: boolean }[];
   attendedCount: number;
   cancelledCount: number;
   stillScheduled: number;
+  /** Cobrado hoy a nombre de este profesional (atenciones, señas, prácticas y ventas). */
   revenue: number;
 }
 
 export interface DayReport {
   date: string;
+  /** Todo lo cobrado ese día (cobros no anulados), con o sin profesional. */
   clinicRevenue: number;
+  /** Lo cobrado sin profesional asignado (ej. una crema vendida en mostrador). */
+  otherRevenue: number;
+  byMethod: { method: string; total: number }[];
   totalAttended: number;
+  /** Atendidos ese día que todavía no se cobraron. */
+  unsettledCount: number;
   providers: ProviderDayReport[];
 }
 
+/** Caja de un día: los ingresos salen de `charges`; los turnos dan el contexto (atendidos, pendientes). */
 export async function buildDayReport(
   orgId: string,
   date: string,
@@ -1659,9 +1816,26 @@ export async function buildDayReport(
   const providers = providerId
     ? ([await getProvider(providerId)].filter(Boolean) as Provider[])
     : await listProviders(orgId);
-  const rows = (await getSql()`
-    SELECT * FROM appointments WHERE organization_id = ${orgId} AND substr(start, 1, 10) = ${date}`) as unknown as Row[];
+  const sql = getSql();
+  const [rows, charged, byDay] = await Promise.all([
+    sql`SELECT * FROM appointments WHERE organization_id = ${orgId} AND substr(start, 1, 10) = ${date}` as unknown as Promise<Row[]>,
+    // Lo cobrado por turno (de cualquier fecha) para los turnos de ese día.
+    sql`
+      SELECT c.appointment_id, sum(c.total) AS total, bool_or(c.kind = 'cobro') AS settled
+      FROM charges c JOIN appointments a ON a.id = c.appointment_id
+      WHERE c.organization_id = ${orgId} AND c.status = 'paid' AND substr(a.start, 1, 10) = ${date}
+      GROUP BY 1` as unknown as Promise<Row[]>,
+    // Lo que entró a caja ese día, por profesional y medio de pago.
+    sql`
+      SELECT provider_id, method, sum(total) AS total FROM charges
+      WHERE organization_id = ${orgId} AND status = 'paid' AND substr(created_at, 1, 10) = ${date}
+        AND (${providerId ?? null}::text IS NULL OR provider_id = ${providerId ?? null})
+      GROUP BY 1, 2` as unknown as Promise<Row[]>,
+  ]);
   const appts = rows.map(toAppointment);
+  const byAppt = new Map(charged.map((r) => [r.appointment_id as string, { total: Number(r.total), settled: Boolean(r.settled) }]));
+  const revenueOf = (pid: string | null) =>
+    byDay.filter((r) => ((r.provider_id as string) ?? null) === pid).reduce((n, r) => n + Number(r.total), 0);
 
   const perProvider: ProviderDayReport[] = await Promise.all(
     providers.map(async (prov) => {
@@ -1669,10 +1843,13 @@ export async function buildDayReport(
       const attended = mine.filter((a) => a.status === "completed").sort((a, b) => a.start.localeCompare(b.start));
       const attendedRows = await Promise.all(
         attended.map(async (a) => ({
+          appointmentId: a.id,
           patient: (await getPatient(a.patientId))?.fullName ?? a.patientId,
           reason: a.reason,
           time: a.start.slice(11, 16),
-          price: a.price,
+          expected: a.price,
+          charged: byAppt.get(a.id)?.total ?? 0,
+          settled: byAppt.get(a.id)?.settled ?? false,
         })),
       );
       return {
@@ -1683,15 +1860,20 @@ export async function buildDayReport(
         attendedCount: attended.length,
         cancelledCount: mine.filter((a) => a.status === "cancelled").length,
         stillScheduled: mine.filter((a) => a.status === "scheduled").length,
-        revenue: attended.reduce((s, a) => s + a.price, 0),
+        revenue: revenueOf(prov.id),
       };
     }),
   );
 
+  const methods = new Map<string, number>();
+  for (const r of byDay) methods.set(r.method as string, (methods.get(r.method as string) ?? 0) + Number(r.total));
   return {
     date,
-    clinicRevenue: perProvider.reduce((s, p) => s + p.revenue, 0),
+    clinicRevenue: byDay.reduce((n, r) => n + Number(r.total), 0),
+    otherRevenue: providerId ? 0 : revenueOf(null),
+    byMethod: [...methods].map(([method, total]) => ({ method, total })).sort((a, b) => b.total - a.total),
     totalAttended: perProvider.reduce((s, p) => s + p.attendedCount, 0),
+    unsettledCount: perProvider.reduce((s, p) => s + p.attended.filter((a) => !a.settled).length, 0),
     providers: perProvider,
   };
 }
@@ -1782,6 +1964,8 @@ export interface AgendaEntry {
   startedAt?: string;
   /** Desde cuándo está en la sala de espera (UTC ISO), si recepción lo marcó como llegado. */
   waitingSince?: string;
+  /** Avisó que está en camino y todavía no llegó. */
+  onTheWay?: boolean;
   patientId: string;
   patientName: string;
   reason: string;
@@ -1832,6 +2016,7 @@ export async function providerAgenda(providerId: string, date: string): Promise<
       appointmentId: a.id,
       startedAt: a.startedAt,
       waitingSince: a.status === "scheduled" ? a.arrivedAt : undefined,
+      onTheWay: a.status === "scheduled" && !a.arrivedAt && Boolean(a.onTheWayAt),
       patientId: a.patientId,
       patientName: pat?.fullName ?? a.patientId,
       reason: a.reason,
@@ -1939,6 +2124,26 @@ export async function replacePatientNotice(
     VALUES (${uid("ntc")}, ${orgId}, ${appointmentId}, ${patientId}, ${date}, ${new Date().toISOString()}, ${message}, 0)`;
 }
 
+/** A cuántos pacientes de estos turnos se les avisó hoy un cambio de horario (demora o hueco antes). */
+export async function noticedPatientsCount(orgId: string, date: string, appointmentIds: string[]): Promise<number> {
+  if (!appointmentIds.length) return 0;
+  const [r] = (await getSql()`
+    SELECT COUNT(DISTINCT patient_id) AS n FROM patient_notices
+    WHERE organization_id = ${orgId} AND date = ${date} AND appointment_id = ANY(${appointmentIds})`) as unknown as Row[];
+  return Number(r?.n ?? 0);
+}
+
+/** Último turno (ya pasado o de hoy) de cada paciente en el consultorio, para la lista de Pacientes. */
+export async function lastAppointmentStarts(orgId: string, patientIds: string[], untilDate: string): Promise<Map<string, string>> {
+  if (!patientIds.length) return new Map();
+  const rows = (await getSql()`
+    SELECT patient_id, MAX(start) AS start FROM appointments
+    WHERE organization_id = ${orgId} AND patient_id = ANY(${patientIds})
+      AND substr(start, 1, 10) <= ${untilDate} AND status NOT IN ('cancelled', 'no-show')
+    GROUP BY patient_id`) as unknown as Row[];
+  return new Map(rows.map((r) => [r.patient_id as string, r.start as string]));
+}
+
 export async function listPatientNotices(
   patientId: string,
   date: string,
@@ -1980,13 +2185,30 @@ export async function earlierOpeningToday(
 export interface TranscriptSegment {
   speaker: "medico" | "paciente" | "?";
   text: string;
+  /** Voz según la diarización del servidor ("b3-1" = tramo 3, hablante 1). Pista para el modelo; solo vale dentro del tramo. */
+  voice?: string;
 }
 
 export interface ClinicalNote {
   motivo: string;
   subjetivo: string;
+  /** Antecedentes relevantes que surgieron en la consulta. Opcional: notas viejas no lo tienen. */
+  antecedentes?: string;
   examen: string;
+  /** Diagnóstico tal como lo dijo el profesional, con código CIE-10 sugerido entre paréntesis. */
+  diagnostico?: string;
   plan: string;
+  /** "A tener en cuenta": hechos de la consulta o la historia que el profesional no abordó. No es parte de la HC. */
+  considerar?: string[];
+  /** Sugerencias de la IA para el profesional (ideas, no indicaciones). No son parte de la HC ni las ve el paciente. */
+  sugerencias?: ScribeSuggestion[];
+}
+
+export interface ScribeSuggestion {
+  tipo: "diagnostico" | "pregunta" | "estudio" | "interconsulta";
+  texto: string;
+  /** Por qué: lo dicho en la consulta o el dato de la historia que la origina. */
+  fundamento: string;
 }
 
 export interface ConsultationRow {
@@ -2068,6 +2290,80 @@ export async function listSignedConsultationsForPatient(
   return rows.map(toConsultation);
 }
 
+/** Consultorios del paciente y si cada uno puede ver su historia de los demás. */
+export async function listHistorySharing(
+  patientId: string,
+): Promise<{ organizationId: string; name: string; shareHistory: boolean; changedAt?: string }[]> {
+  const rows = (await getSql()`
+    SELECT po.organization_id, o.name, po.share_history, po.share_history_changed_at
+    FROM patient_organizations po JOIN organizations o ON o.id = po.organization_id
+    WHERE po.patient_id = ${patientId}
+    ORDER BY o.name`) as unknown as Row[];
+  return rows.map((r) => ({
+    organizationId: r.organization_id as string,
+    name: r.name as string,
+    shareHistory: Boolean(r.share_history),
+    changedAt: (r.share_history_changed_at as string) ?? undefined,
+  }));
+}
+
+/** Lo decide solo el paciente. Devuelve false si no pertenece a ese consultorio. */
+export async function setHistorySharing(patientId: string, orgId: string, on: boolean): Promise<boolean> {
+  const rows = (await getSql()`
+    UPDATE patient_organizations
+    SET share_history = ${on}, share_history_changed_at = ${new Date().toISOString()}
+    WHERE patient_id = ${patientId} AND organization_id = ${orgId}
+    RETURNING patient_id`) as unknown as Row[];
+  return rows.length > 0;
+}
+
+/**
+ * Notas firmadas de OTROS consultorios que `viewerOrgId` puede ver: solo si el paciente se lo
+ * habilitó a ese consultorio. Más recientes primero.
+ */
+export async function listSharedConsultationsForPatient(
+  patientId: string,
+  viewerOrgId: string,
+  limit = 10,
+): Promise<(ConsultationRow & { organizationName: string; providerName: string; providerSpecialty: string })[]> {
+  const rows = (await getSql()`
+    SELECT c.*, o.name AS organization_name, p.name AS provider_name, p.specialty AS provider_specialty
+    FROM consultations c
+    JOIN organizations o ON o.id = c.organization_id
+    JOIN providers p ON p.id = c.provider_id
+    WHERE c.patient_id = ${patientId} AND c.status = 'signed' AND c.organization_id <> ${viewerOrgId}
+      AND EXISTS (
+        SELECT 1 FROM patient_organizations po
+        WHERE po.patient_id = ${patientId} AND po.organization_id = ${viewerOrgId} AND po.share_history
+      )
+    ORDER BY COALESCE(c.signed_at, c.created_at) DESC
+    LIMIT ${limit}`) as unknown as Row[];
+  return rows.map((r) => ({
+    ...toConsultation(r),
+    organizationName: r.organization_name as string,
+    providerName: r.provider_name as string,
+    providerSpecialty: r.provider_specialty as string,
+  }));
+}
+
+export async function createReferral(args: {
+  organizationId: string;
+  patientId: string;
+  fromProviderId: string;
+  consultationId?: string;
+  specialty: string;
+  reason: string;
+  summary: string;
+  urgency: "normal" | "preferente" | "urgente";
+}): Promise<{ id: string }> {
+  const id = uid("ref");
+  await getSql()`
+    INSERT INTO referrals (id, organization_id, patient_id, from_provider_id, consultation_id, specialty, reason, summary, urgency, created_at)
+    VALUES (${id}, ${args.organizationId}, ${args.patientId}, ${args.fromProviderId}, ${args.consultationId ?? null},
+            ${args.specialty}, ${args.reason}, ${encryptField(args.summary)}, ${args.urgency}, ${new Date().toISOString()})`;
+  return { id };
+}
+
 /** El borrador abierto de un turno (para retomar si se recarga la página). */
 export async function draftConsultationForAppointment(appointmentId: string): Promise<ConsultationRow | undefined> {
   const [r] = (await getSql()`
@@ -2085,6 +2381,43 @@ export async function saveConsultationDraft(
     SET transcript = ${encryptField(JSON.stringify(args.transcript))}, note = ${encryptField(JSON.stringify(args.note))},
         proposals = ${JSON.stringify(args.proposals)}, duration_seconds = ${Math.round(args.durationSeconds)}
     WHERE id = ${id} AND status = 'draft'`;
+}
+
+/**
+ * Agrega a la transcripción lo que se transcribió de un tramo de audio, mientras la consulta sigue
+ * en curso (borrador sin nota). Así, si se cae la página a mitad de la consulta, no se pierde lo dicho.
+ */
+export async function appendConsultationTranscript(
+  id: string,
+  segments: TranscriptSegment[],
+  durationSeconds: number,
+): Promise<void> {
+  if (!segments.length) return;
+  const sql = getSql();
+  await sql.begin(async (tx) => {
+    const [r] = (await tx`
+      SELECT transcript FROM consultations
+      WHERE id = ${id} AND status = 'draft' AND note IS NULL
+      FOR UPDATE`) as unknown as { transcript: string }[];
+    if (!r) return;
+    const current = parseJson<TranscriptSegment[]>(decryptField(r.transcript), []);
+    await tx`
+      UPDATE consultations
+      SET transcript = ${encryptField(JSON.stringify([...current, ...segments]))},
+          duration_seconds = GREATEST(duration_seconds, ${Math.round(durationSeconds)})
+      WHERE id = ${id}`;
+  });
+}
+
+/**
+ * Toma la consulta para firmarla: pasa de 'draft' a 'signing' en una sola sentencia. Si dos
+ * pedidos de firma llegan juntos (doble clic, dos pestañas, reintento), solo uno la obtiene y
+ * las recetas / órdenes / turnos no se emiten dos veces.
+ */
+export async function claimConsultationForSigning(id: string): Promise<boolean> {
+  const rows = (await getSql()`
+    UPDATE consultations SET status = 'signing' WHERE id = ${id} AND status = 'draft' RETURNING id`) as unknown as Row[];
+  return rows.length > 0;
 }
 
 export async function markConsultationSigned(

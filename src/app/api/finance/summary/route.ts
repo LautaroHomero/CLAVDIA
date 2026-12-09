@@ -1,4 +1,4 @@
-import { financeOverview } from "@/lib/domain/billing";
+import { financeOverview } from "@/lib/domain/charges";
 import { actorOr401, respond } from "../../prices/_http";
 
 /** Solo admin. Ingresos entre `from` y `to` (AAAA-MM-DD), agrupados `by=day|month`. */

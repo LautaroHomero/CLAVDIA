@@ -27,7 +27,10 @@ function groupByDate<T>(rows: { date: string; item: T }[]): { date: string; labe
   return [...map.entries()].map(([date, items]) => ({ date, label: dayLabel(date), items }));
 }
 
-/** Mini schedule. Professional: their agenda in the active org. Patient: their turns across all orgs. */
+/**
+ * Mini schedule. Professional: their agenda in the active org. Patient: their turns across all orgs.
+ * Cada ítem lleva `id` (turno) y `start`: la app móvil los usa para cancelar y programar recordatorios.
+ */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
   if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
@@ -45,6 +48,8 @@ export async function GET(req: Request) {
       appts.map(async (a) => ({
         date: a.start.slice(0, 10),
         item: {
+          id: a.id,
+          start: a.start,
           time: a.start.slice(11, 16),
           who: (await getPatient(a.patientId))?.fullName ?? a.patientId,
           reason: a.reason,
@@ -79,9 +84,13 @@ export async function GET(req: Request) {
         return {
           date: a.start.slice(0, 10),
           item: {
+            id: a.id,
+            start: a.start,
             time: a.start.slice(11, 16),
             who: prov ? `${prov.name} · ${prov.specialty}` : a.providerId,
             reason: multiOrg ? `${a.reason} · ${orgName}` : a.reason,
+            organization: orgName,
+            address: org?.address ?? "",
             status: a.status,
             birthday: false,
             estimated,

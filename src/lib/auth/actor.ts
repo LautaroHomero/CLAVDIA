@@ -40,7 +40,7 @@ export async function hydrateActor(claims: SessionClaims | null): Promise<Actor 
       specialty: active.specialty,
       canAdmin: active.canAdmin,
     },
-    orgs: mems.map((m) => ({ id: m.organizationId, name: m.organizationName })),
+    orgs: mems.map((m) => ({ id: m.organizationId, name: m.organizationName, role: m.role, canAdmin: m.canAdmin })),
   };
 }
 
@@ -49,12 +49,12 @@ export function actorFromRequest(req: Request): Promise<Actor | null> {
 }
 
 /**
- * Puede editar el horario de trabajo de `provider`: el propio médico sobre su
- * agenda, o secretaría/admin de la organización sobre la de cualquiera del
- * equipo — mismo gate que ya usa la pestaña "Profesionales" (`canAdmin`).
+ * Puede editar el horario de trabajo de `provider`: el propio médico sobre su agenda, y
+ * recepción o un admin del consultorio sobre la de cualquiera del equipo. Cargar horarios es
+ * tarea de recepción: no hace falta ser admin (eso queda para altas y bajas del equipo).
  */
 export function canEditProviderSchedule(actor: Actor, provider: Provider): boolean {
   if (!actor.activeOrg || provider.organizationId !== actor.activeOrg.id) return false;
   const isSelf = actor.role === "medico" && actor.activeOrg.providerId === provider.id;
-  return isSelf || actor.activeOrg.canAdmin;
+  return isSelf || actor.role === "recepcion" || actor.activeOrg.canAdmin;
 }

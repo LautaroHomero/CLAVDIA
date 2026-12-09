@@ -11,7 +11,7 @@ const unbounded = Unbounded({ subsets: ["latin", "cyrillic"], weight: ["500"], v
 export const metadata: Metadata = {
   title: "Klavdia · Клавдия — Secretario médico",
   description:
-    "Agente de secretaría médica (DurableAgent + Workflow DevKit) con pasos human-in-the-loop por Slack. Klavdia es la forma latina de Клавдия (Claudia).",
+    "Agente de secretaría médica (DurableAgent + Workflow DevKit) con pasos human-in-the-loop. Klavdia es la forma latina de Клавдия (Claudia).",
   // PWA: al agregarla a la pantalla de inicio se abre como app (iPhone y Android).
   appleWebApp: { capable: true, title: "Klavdia", statusBarStyle: "black-translucent" },
   icons: { apple: "/apple-touch-icon.png" },

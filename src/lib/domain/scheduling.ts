@@ -7,7 +7,11 @@
  */
 import { todayIso, isStaleStart } from "@/lib/domain/clock";
 import { sendPushToPatient } from "@/lib/notify/push";
-import { notifyAppointmentBooked, notifyAppointmentCancelled } from "@/lib/domain/appointment-notifications";
+import {
+  notifyAppointmentBooked,
+  notifyAppointmentCancelled,
+  notifyAppointmentRescheduled,
+} from "@/lib/domain/appointment-notifications";
 import {
   bookSlot,
   cancelAppointmentById,
@@ -28,6 +32,8 @@ import {
   setAppointmentPrice,
 } from "@/lib/db/repo";
 import { getPriceItem } from "@/lib/db/billing-repo";
+import { carryConsultationLink } from "@/lib/db/records-repo";
+import { offerFreedSlot } from "@/lib/domain/waitlist";
 import type { Appointment } from "@/lib/domain/types";
 
 export type SchedulingResult<T> = ({ ok: true } & T) | { ok: false; error: string };
@@ -96,6 +102,8 @@ export async function bookAppointment(args: {
   createdVia?: Appointment["createdVia"];
   /** Práctica del catálogo: fija precio y duración (puede ocupar varios slots seguidos). */
   itemId?: string;
+  /** false = no avisar todavía (turno retenido esperando la seña; se avisa al pagar). */
+  notify?: boolean;
 }): Promise<SchedulingResult<{ appointment: Appointment; price: number }>> {
   const slot = await getSlot(args.slotId);
   if (!slot) return { ok: false, error: `El horario ${args.slotId} no existe.` };
@@ -112,7 +120,7 @@ export async function bookAppointment(args: {
     });
     const price = item ? item.amount : await priceForReason(appointment.providerId, args.reason);
     await setAppointmentPrice(appointment.id, price);
-    await notifyAppointmentBooked(appointment);
+    if (args.notify !== false) await notifyAppointmentBooked(appointment);
     return { ok: true, appointment, price };
   } catch (err) {
     return { ok: false, error: (err as Error).message };
@@ -130,6 +138,8 @@ export async function cancelAppointment(
   const appointment = await cancelAppointmentById(appointmentId);
   await clearNoticesForAppointment(appointmentId);
   await notifyAppointmentCancelled(appointment);
+  // El horario liberado se le ofrece a quienes lo esperan.
+  await offerFreedSlot(existing);
   const notices = existing.start.startsWith(todayIso())
     ? await refreshWaitingNotices(existing.organizationId, existing.providerId)
     : [];
@@ -162,8 +172,9 @@ export async function rescheduleAppointment(
       reason: existing.reason,
       createdVia: existing.createdVia,
       itemId: existing.itemId,
-      // Mismo largo que el turno original (una práctica larga necesita slots seguidos).
-      durationMinutes: existing.durationMinutes,
+      // Una práctica larga necesita slots seguidos; una consulta común ocupa el turno que
+      // tenga hoy el profesional, aunque la original se haya dado con otra duración.
+      durationMinutes: existing.itemId ? existing.durationMinutes : undefined,
     });
   } catch (err) {
     // No se pudo tomar el nuevo horario: el turno original sigue en pie.
@@ -174,6 +185,9 @@ export async function rescheduleAppointment(
     appointment.id,
     existing.price || (await priceForReason(appointment.providerId, existing.reason)),
   );
+  await carryConsultationLink(appointmentId, appointment.id);
+  await notifyAppointmentRescheduled(existing, appointment);
+  await offerFreedSlot(existing); // el horario que dejó libre
   const notices =
     existing.start.startsWith(todayIso()) || appointment.start.startsWith(todayIso())
       ? await refreshWaitingNotices(existing.organizationId, existing.providerId)

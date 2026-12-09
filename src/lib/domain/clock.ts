@@ -11,8 +11,6 @@
  */
 export const APP_TIMEZONE = process.env.APP_TIMEZONE || "America/Argentina/Buenos_Aires";
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
 const PARTS = new Intl.DateTimeFormat("en-CA", {
   timeZone: APP_TIMEZONE,
   year: "numeric",

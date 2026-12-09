@@ -56,6 +56,7 @@ if (process.argv.includes("--clean")) {
     ["prescription_requests", "patient_id", pats], ["patient_messages", "patient_id", pats],
     ["sales", "patient_id", pats], ["invoices", "patient_id", pats],
     ["pin_reset_codes", "user_id", demoUsers], ["push_subscriptions", "user_id", demoUsers],
+    ["waitlist", "patient_id", pats], ["referrals", "patient_id", pats], ["mobile_push_tokens", "user_id", demoUsers],
   ]);
   if (pats.length) {
     const apts = (await sql`SELECT id, provider_id, start, duration_minutes FROM appointments WHERE patient_id IN ${sql(pats)}`);
@@ -73,7 +74,8 @@ if (process.argv.includes("--clean")) {
   if (docs.length) {
     await purge([
       ["patient_notices", "appointment_id", (await sql`SELECT id FROM appointments WHERE provider_id IN ${sql(docs)}`).map((r) => r.id as string)],
-      ["appointment_change_requests", "provider_id", docs], ["consultations", "provider_id", docs],
+      ["appointment_change_requests", "provider_id", docs], ["waitlist", "provider_id", docs],
+      ["referrals", "from_provider_id", docs], ["consultations", "provider_id", docs],
       ["lab_orders", "provider_id", docs], ["sales", "provider_id", docs], ["provider_prices", "provider_id", docs],
       ["provider_settings", "provider_id", docs], ["price_list_items", "provider_id", docs],
     ]);
@@ -84,6 +86,7 @@ if (process.argv.includes("--clean")) {
     await sql`DELETE FROM memberships WHERE provider_id IN ${sql(docs)}`;
     await sql`DELETE FROM providers WHERE id IN ${sql(docs)}`;
   }
+  if (demoUsers.length) await sql`DELETE FROM memberships WHERE user_id IN ${sql(demoUsers)}`;
   await sql`DELETE FROM users WHERE email LIKE ${"%" + DEMO}`;
   if (orgs.length) {
     const items = (await sql`SELECT id FROM stock_items WHERE name LIKE ${"%·demo"}`).map((r) => r.id as string);

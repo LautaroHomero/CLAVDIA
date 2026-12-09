@@ -9,7 +9,7 @@ import { ErrorLine, MessageView, showThinking } from "./assistant/messages";
 import { usePoll } from "./assistant/panels";
 import { ReservarTab } from "./reservar-tab";
 import { HistorialTab } from "./historial-tab";
-import { BTN_GHOST, BTN_PRIMARY, firstName, initials, ThemeToggle, Thinking, useTheme, Wordmark } from "./ui";
+import { BTN_GHOST, BTN_PRIMARY, firstName, initials, Pulse, ThemeToggle, Thinking, useTheme, Wordmark } from "./ui";
 
 // Klavdia para pacientes: pensada para el celular y para instalarse en la pantalla de inicio (PWA).
 // Cuatro pestañas: Mi turno (cuánto falta, demoras, avisos) · Chat con Klavdia · Turnos (los tuyos + reservar uno nuevo) · Historial.
@@ -70,8 +70,19 @@ const PATIENT_CHIPS = [
 type PatientAgenda = {
   role: "paciente";
   hasVisit: boolean;
+  /** Turnos retenidos esperando la seña online. */
+  pendingDeposits?: { appointmentId: string; start: string; reason: string; holdUntil: string }[];
   appointmentId?: string;
-  next?: { start: string; reason?: string; provider?: string; organization?: string } | null;
+  link?: string;
+  next?: {
+    appointmentId: string;
+    organizationId: string;
+    link: string;
+    start: string;
+    reason?: string;
+    provider?: string;
+    organization?: string;
+  } | null;
   organization?: string;
   provider?: string;
   reason?: string;
@@ -81,6 +92,9 @@ type PatientAgenda = {
   delayMinutes?: number;
   earlierAt?: string | null;
   inProgress?: boolean;
+  onTheWay?: boolean;
+  arrived?: boolean;
+  canCancel?: boolean;
   notices: string[];
 };
 
@@ -132,7 +146,7 @@ export function PatientApp({
       }`}
     >
       {label}
-      {tab === id && <span aria-hidden className="cl-reveal absolute inset-x-3 top-0 h-[2px] bg-fg" />}
+      {tab === id && <span aria-hidden className="cl-reveal absolute inset-x-4 top-0 h-[2px] bg-fg" />}
     </button>
   );
 
@@ -144,8 +158,8 @@ export function PatientApp({
         className={`flex h-[100dvh] w-full flex-col ${tab === "turnos" ? "max-w-5xl" : "max-w-[480px]"}`}
         style={{ paddingTop: "env(safe-area-inset-top)" }}
       >
-        <header className="cl-hl flex shrink-0 items-center justify-between gap-2 px-5 py-3">
-          <Wordmark size={18} />
+        <header className="cl-hl flex h-14 shrink-0 items-center justify-between gap-2 px-4">
+          <Wordmark size={17} />
           <div className="flex items-center gap-2.5">
             <ThemeToggle compact />
             <PatientMenu actor={actor} onReset={thread.reset} onLogout={onLogout} />
@@ -189,7 +203,7 @@ export function PatientApp({
                       <button
                         key={c.label}
                         onClick={() => thread.send(c.text)}
-                        className="h-9 shrink-0 rounded-pill border border-neutral-800 px-3.5 text-[13px] text-neutral-200 transition-colors hover:bg-accent-900"
+                        className="h-8 shrink-0 whitespace-nowrap rounded-pill border border-neutral-800 px-3 text-[12.5px] text-neutral-400 transition-colors hover:border-accent hover:bg-accent hover:text-bg"
                       >
                         {c.label}
                       </button>
@@ -201,7 +215,7 @@ export function PatientApp({
                   onChange={thread.setInput}
                   onSubmit={() => thread.send(thread.input)}
                   disabled={busy}
-                  placeholder="Escribí tu consulta…"
+                  placeholder="Escribile a Klavdia…"
                   variant="movil"
                 />
               </div>
@@ -220,7 +234,7 @@ export function PatientApp({
 
         <nav
           className="flex shrink-0 border-t border-neutral-800"
-          style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+          style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}
           aria-label="Secciones"
         >
           {tabBtn("turno", "Mi turno")}
@@ -329,7 +343,10 @@ function TurnoTab({
   const now = useNow();
   const [used, setUsed] = useState(false);
 
-  const card = "flex flex-col gap-3 rounded-2xl bg-surface p-[18px] shadow-sm";
+  const card =
+    "flex flex-col gap-2.5 rounded-lg border border-neutral-800 bg-surface p-4 light:rounded-[14px] light:border-transparent";
+  /** Rótulo chico en mayúsculas de las tarjetas. */
+  const eyebrow = "text-[11px] uppercase tracking-[.08em] text-neutral-500";
 
   let body: React.ReactNode = <p className="text-[13px] text-neutral-500">Cargando…</p>;
   if (data && data.role === "paciente") {
@@ -347,32 +364,36 @@ function TurnoTab({
       }
       const canLater = Boolean(onAsk) && !used && delay >= 10 && !data.inProgress;
       const canEarlier = Boolean(onAsk) && !used && Boolean(data.earlierAt) && !data.inProgress;
-      const note = data.inProgress
+      const status = data.inProgress
         ? "Tu profesional te va a llamar en breve."
-        : data.notices.at(-1) ??
-          (delay >= 5 ? `${data.provider} viene con demora. Te avisamos si cambia.` : "Tu turno viene en horario.");
+        : delay >= 5
+          ? `Hay ${delay} minutos de demora.${moved ? ` Hora estimada: ${data.estimated}.` : ""}`
+          : "Tu turno viene en horario.";
+      const counting = !data.inProgress && mins > 0 && mins < 60;
+      // Avance de la espera: la última hora antes del turno (estimado) llena la barra.
+      const waited = data.inProgress ? 100 : today ? Math.min(100, Math.max(0, ((60 - mins) / 60) * 100)) : 0;
       body = (
-        <div className={card}>
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] text-neutral-400">Tu turno de hoy</span>
-            {delay >= 5 && (
-              <span className="rounded-pill border border-accent-700 px-2.5 py-[3px] text-[11.5px] text-accent-200">
-                +{delay} min
-              </span>
-            )}
-          </div>
-          <div className="flex items-baseline gap-2.5">
-            {moved && <span className="text-[20px] text-neutral-500 line-through">{data.scheduled}</span>}
-            <span className="font-display text-[44px] font-medium tabular-nums leading-none tracking-[-.02em]">
-              {data.estimated ?? data.scheduled}
-            </span>
-          </div>
-          <div className="text-[18px] font-medium">{countdownLabel(mins, Boolean(data.inProgress))}</div>
-          <div className="text-[13px] text-neutral-300">
-            {data.provider} · {data.reason}
+        <div className={`${card} relative overflow-hidden`}>
+          <span className={`flex items-center gap-2 ${eyebrow}`}>
+            <Pulse />
+            Hoy · {data.scheduled}
+          </span>
+          {counting ? (
+            <div className="flex items-baseline gap-2">
+              <span className="sr-only">Faltan</span>
+              <span className="font-display text-[56px] font-medium tabular-nums leading-none">{mins}</span>
+              <span className="text-[16px] text-neutral-400">min</span>
+            </div>
+          ) : (
+            <div className="font-display text-[24px] font-medium leading-tight">
+              {countdownLabel(mins, Boolean(data.inProgress))}
+            </div>
+          )}
+          <p className="text-[13.5px] leading-[1.45] text-neutral-300">{status}</p>
+          <div className="text-[12.5px] text-neutral-500">
+            {data.reason}
             {data.organization ? ` · ${data.organization}` : ""}
           </div>
-          <div className="text-[12.5px] leading-[1.45] text-neutral-400">{note}</div>
           {mins <= 0 && data.appointmentId && <CloseVisit appointmentId={data.appointmentId} />}
           {(canLater || canEarlier) && (
             <div className="mt-0.5 grid grid-cols-2 gap-2">
@@ -400,6 +421,18 @@ function TurnoTab({
               )}
             </div>
           )}
+          {!data.inProgress && data.appointmentId && (
+            <DayActions
+              key={data.appointmentId}
+              appointmentId={data.appointmentId}
+              onTheWay={Boolean(data.onTheWay)}
+              arrived={Boolean(data.arrived)}
+              canCancel={Boolean(data.canCancel)}
+            />
+          )}
+          <div role="img" aria-label="Avance de la espera" className="absolute inset-x-0 bottom-0 h-[2px] bg-neutral-800">
+            <div className="h-full bg-fg transition-[width] duration-1000" style={{ width: `${waited}%` }} />
+          </div>
         </div>
       );
     } else if (data.next) {
@@ -421,6 +454,10 @@ function TurnoTab({
           <div className="text-[12.5px] leading-[1.45] text-neutral-400">
             El día del turno ves acá cuánto falta y si hay alguna demora.
           </div>
+          <a href={data.next.link} className={`${BTN_PRIMARY} h-11 justify-center`}>
+            Confirmar o contarle al médico cómo estás
+          </a>
+          <EarlierButton organizationId={data.next.organizationId} appointmentId={data.next.appointmentId} />
         </div>
       );
     } else {
@@ -438,16 +475,29 @@ function TurnoTab({
     }
   }
 
-  const notices = data?.role === "paciente" && data.hasVisit ? [] : (data?.notices ?? []);
+  const visit = data?.role === "paciente" && data.hasVisit ? data : null;
+  // El día del turno interesa el último aviso; el resto de los días, todos.
+  const notices = visit ? visit.notices.slice(-1) : (data?.notices ?? []);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6 pt-5">
-      <h1 className="font-display text-[24px] font-medium tracking-[-.01em]">Hola, {firstName(actor.name)}!</h1>
+    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pb-6 pt-6">
+      <div>
+        <h1 className="font-display text-[24px] font-medium leading-tight tracking-[-.01em]">
+          Hola, {firstName(actor.name)}
+        </h1>
+        {visit?.provider && (
+          <p className="mt-1.5 text-[14px] text-neutral-400">Tu turno de hoy con {visit.provider}.</p>
+        )}
+      </div>
+      {(data?.pendingDeposits ?? []).map((p) => (
+        <PendingDeposit key={p.appointmentId} p={p} />
+      ))}
       {body}
       {notices.map((n, i) => (
-        <p key={i} className="rounded-2xl bg-surface p-4 text-[13px] leading-[1.45] text-neutral-300 shadow-sm">
-          {n}
-        </p>
+        <div key={i} className="flex flex-col gap-1 border-t border-neutral-800 pt-3.5">
+          <span className={eyebrow}>Aviso de Klavdia</span>
+          <p className="text-[14.5px] leading-normal">{n}</p>
+        </div>
       ))}
       <PushCard />
     </div>
@@ -573,6 +623,93 @@ function PushCard() {
   );
 }
 
+/** El día del turno: avisar que está en camino, o cancelar (con un paso de confirmación). */
+function DayActions({
+  appointmentId,
+  onTheWay,
+  arrived,
+  canCancel,
+}: {
+  appointmentId: string;
+  onTheWay: boolean;
+  arrived: boolean;
+  canCancel: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [message, setMessage] = useState("");
+  // "done": ya se canceló; "requested": quedó esperando al profesional. En los dos
+  // casos no se vuelve a ofrecer mientras la pantalla se actualiza.
+  const [cancellation, setCancellation] = useState<"done" | "requested" | null>(null);
+  const announced = onTheWay || sent;
+
+  async function call(path: string, method: "POST" | "DELETE", done: (d: { message?: string; pending?: boolean }) => void) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const r = await fetch(path, { method });
+      const d = await r.json();
+      if (!r.ok || !d.ok) return setMessage(d.error ?? "No se pudo actualizar.");
+      done(d);
+    } catch {
+      setMessage("No se pudo actualizar. Revisá tu conexión.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-0.5 flex flex-col gap-2">
+      {confirming ? (
+        <>
+          <span className="text-[13px] text-neutral-300">¿Cancelar el turno de hoy?</span>
+          <div className="grid grid-cols-2 gap-2">
+            <button disabled={busy} onClick={() => setConfirming(false)} className={`${BTN_GHOST} h-11`}>
+              Volver
+            </button>
+            <button
+              disabled={busy}
+              onClick={() =>
+                call(`/api/appointments/${appointmentId}`, "DELETE", (d) => {
+                  setConfirming(false);
+                  setCancellation(d.pending ? "requested" : "done");
+                  setMessage(d.message ?? "Cancelaste el turno. Gracias por avisar.");
+                })
+              }
+              className={`${BTN_PRIMARY} h-11`}
+            >
+              Sí, cancelar
+            </button>
+          </div>
+        </>
+      ) : cancellation === "done" ? null : (
+        <div className="grid grid-cols-2 gap-2">
+          {!arrived && (
+            <button
+              disabled={busy || announced}
+              onClick={() => call(`/api/appointments/${appointmentId}/on-the-way`, "POST", () => setSent(true))}
+              className={`${BTN_PRIMARY} h-11 ${canCancel ? "" : "col-span-2"}`}
+            >
+              {announced ? "Avisaste que vas" : "Estoy en camino"}
+            </button>
+          )}
+          {canCancel && (
+            <button disabled={busy || cancellation === "requested"} onClick={() => setConfirming(true)} className={`${BTN_GHOST} h-11 ${arrived ? "col-span-2" : ""}`}>
+              Cancelar turno
+            </button>
+          )}
+        </div>
+      )}
+      {message && (
+        <p role="status" className="text-[12.5px] text-neutral-400">
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Cuando ya llegó la hora del turno: el paciente puede darlo por terminado ("ya me atendieron") o avisar que no fue. */
 function CloseVisit({ appointmentId }: { appointmentId: string }) {
   const [busy, setBusy] = useState(false);
@@ -596,7 +733,7 @@ function CloseVisit({ appointmentId }: { appointmentId: string }) {
     }
   }
 
-  if (done) return <p className="text-[12.5px] text-neutral-400">¡Gracias! Cerramos tu turno.</p>;
+  if (done) return <p className="text-[12.5px] text-neutral-400">¡Gracias! Le avisamos al consultorio.</p>;
   return (
     <div className="flex flex-col gap-2 border-t border-neutral-800 pt-3">
       <span className="text-[12.5px] text-neutral-400">¿Ya te atendieron?</span>
@@ -609,6 +746,66 @@ function CloseVisit({ appointmentId }: { appointmentId: string }) {
         </button>
       </div>
       {error && <span className="text-[12px] text-neutral-400">{error}</span>}
+    </div>
+  );
+}
+
+/** "Avisame si se libera algo antes": anota el turno en la lista de espera del consultorio. */
+function EarlierButton({ organizationId, appointmentId }: { organizationId: string; appointmentId: string }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (msg) return <p className="text-[12.5px] text-neutral-400">{msg}</p>;
+  return (
+    <button
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          const r = await fetch("/api/waitlist", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ organizationId, appointmentId }),
+          });
+          const j = await r.json();
+          setMsg(r.ok ? j.message : (j.error ?? "No se pudo."));
+        } finally {
+          setBusy(false);
+        }
+      }}
+      className="text-left text-[13px] text-neutral-300 underline decoration-neutral-700 underline-offset-4"
+    >
+      Avisame si se libera un turno antes
+    </button>
+  );
+}
+
+/** Turno retenido esperando la seña: se paga en Mercado Pago (el link lo da el servidor). */
+function PendingDeposit({ p }: { p: { appointmentId: string; start: string; reason: string; holdUntil: string } }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function pay() {
+    setBusy(true);
+    setError("");
+    try {
+      const d = await fetch(`/api/appointments/${p.appointmentId}/deposit`, { cache: "no-store" }).then((r) => r.json());
+      if (!d.ok) return setError(d.error ?? "No se pudo abrir el pago.");
+      window.location.href = d.payUrl;
+    } finally {
+      setBusy(false);
+    }
+  }
+  const [y, m, d] = p.start.slice(0, 10).split("-");
+  return (
+    <div role="status" className="flex flex-col gap-2.5 rounded-lg border border-fg/40 bg-surface p-4">
+      <span className="text-[11px] uppercase tracking-[.08em] text-neutral-400">Falta la seña</span>
+      <span className="text-[14.5px]">
+        {p.reason} · {d}/{m}{y === String(new Date().getFullYear()) ? "" : `/${y}`} {p.start.slice(11, 16)}
+      </span>
+      <span className="text-[13px] text-neutral-400">Pagala antes de las {p.holdUntil.slice(11, 16)} o el horario se libera.</span>
+      <button className={`${BTN_PRIMARY} h-10`} disabled={busy} onClick={pay}>
+        Pagar con Mercado Pago
+      </button>
+      {error && <span className="text-[12.5px]">{error}</span>}
     </div>
   );
 }

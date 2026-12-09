@@ -54,7 +54,7 @@ export async function GET(req: Request) {
       actor.orgs.map(async (o) => {
         const org = await getOrganization(o.id);
         const last = appts
-          .filter((a) => a.organizationId === o.id && a.status !== "cancelled" && a.start.slice(0, 10) < todayIso())
+          .filter((a) => a.organizationId === o.id && a.status === "completed" && a.start.slice(0, 10) < todayIso())
           .map((a) => a.start)
           .sort()
           .pop();

@@ -47,10 +47,10 @@ export async function GET(req: Request) {
     const orgIds = actor.orgs.map((o) => o.id);
     const multiOrg = actor.orgs.length > 1;
     const mine = (await getAppointmentsForPatient(actor.patientId, orgIds)).filter((a) => a.status !== "cancelled");
-    // Próximos (todos) + los últimos 5 ya atendidos, para la sección «Anteriores» de la pestaña Turnos.
+    // Próximos (todos) + los últimos 5 ya cerrados (atendidos o ausentes), para la sección «Anteriores» de la pestaña Turnos.
     const upcoming = mine.filter((a) => a.start.slice(0, 10) >= todayIso());
     const past = mine
-      .filter((a) => a.start.slice(0, 10) < todayIso() && a.status === "completed")
+      .filter((a) => a.start.slice(0, 10) < todayIso() && (a.status === "completed" || a.status === "no-show"))
       .sort((x, y) => y.start.localeCompare(x.start))
       .slice(0, 5);
     const appts = [...past, ...upcoming];
@@ -76,9 +76,12 @@ export async function GET(req: Request) {
       }),
     );
 
-    const changeRequests = await Promise.all(
-      (await listChangeRequests({ patientId: actor.patientId, status: "pending" })).map(changeRequestView),
-    );
+    // Un pedido sobre un turno que ya no está agendado no se muestra (quedó sin objeto).
+    const changeRequests = (
+      await Promise.all(
+        (await listChangeRequests({ patientId: actor.patientId, status: "pending" })).map(changeRequestView),
+      )
+    ).filter((r) => r.appointmentStatus === "scheduled");
 
     return Response.json({
       role: "paciente",
@@ -107,7 +110,8 @@ export async function GET(req: Request) {
   const [org, providers, allAppts, changeRequestsRaw, mySettings] = await Promise.all([
     orgId ? getOrganization(orgId) : undefined,
     orgId ? listProviders(orgId) : [],
-    orgId ? listAppointments(orgId) : [],
+    // El médico ve su agenda (igual que en Calendario), no la de sus colegas.
+    orgId ? listAppointments(orgId, myProviderId ? { providerId: myProviderId } : {}) : [],
     myProviderId
       ? listChangeRequests({ providerId: myProviderId, status: "pending" })
       : orgId
@@ -147,7 +151,9 @@ export async function GET(req: Request) {
     }),
   );
 
-  const changeRequests = await Promise.all(changeRequestsRaw.map(changeRequestView));
+  const changeRequests = (await Promise.all(changeRequestsRaw.map(changeRequestView))).filter(
+    (r) => r.appointmentStatus === "scheduled",
+  );
 
   return Response.json({
     role: "staff",

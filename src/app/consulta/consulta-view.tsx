@@ -12,18 +12,22 @@ import {
 } from "@phosphor-icons/react";
 import type { Actor } from "@/lib/domain/types";
 import type { ClinicalNote, ConsultationRow, TranscriptSegment } from "@/lib/db/repo";
-import type { Proposal } from "@/lib/domain/consultation";
+import type { HistoryItem, Proposal } from "@/lib/domain/consultation";
+import type { Intake } from "@/lib/db/journey-repo";
 import type { StockItem } from "@/lib/domain/stock";
 import { usePoll } from "../assistant/panels";
 import { PatientPicker, type PatientHit, BTN, FIELD } from "../system-shared";
 import { BTN_GHOST, BTN_PRIMARY, Caret, FadeRule, firstName, greeting, initials, Pulse, Spinner } from "../ui";
 import { useMicLevel, useSpeechRecognition } from "../use-speech";
+import { recorderSupported, useChunkedRecorder } from "../use-recorder";
 
 /*
  * 1c · Consulta con dictado.
  *   idle → rec ⇄ paused → writing → review → signing → signed
- * La transcripción corre en el navegador (use-speech.ts); al finalizar, el
- * servidor redacta la nota y propone acciones; nada se ejecuta hasta "Firmar".
+ * Transcripción: si el servidor tiene STT (view.stt === "server"), se graba audio por tramos
+ * (use-recorder.ts) y el servidor lo transcribe con voces separadas; si no, dictado del navegador
+ * (use-speech.ts). Al finalizar, el servidor redacta la nota y propone acciones; nada se ejecuta
+ * hasta "Firmar".
  */
 
 /** Línea del dictado + medidas de voz que se mandan al redactar (no se guardan). */
@@ -33,6 +37,7 @@ type Phase = "idle" | "rec" | "paused" | "writing" | "review" | "signing" | "sig
 
 type View = {
   consultation: ConsultationRow;
+  stt: "server" | "browser";
   patient?: {
     id: string;
     fullName: string;
@@ -44,16 +49,38 @@ type View = {
   };
   provider?: { name: string; specialty: string; room: string };
   appointment?: { id: string; time: string; reason: string; status: string };
+  history: { visits: HistoryItem[]; labs: { date: string; panel: string; summary: string; reviewed: boolean }[] };
+  intake: Intake | null;
 };
 
-const NOTE_SECTIONS: { key: keyof ClinicalNote; label: string }[] = [
+type NoteKey = Exclude<keyof ClinicalNote, "considerar" | "sugerencias">;
+
+const SUGGESTION_LABEL: Record<NonNullable<ClinicalNote["sugerencias"]>[number]["tipo"], string> = {
+  diagnostico: "Diagnóstico",
+  pregunta: "Preguntar",
+  estudio: "Estudio",
+  interconsulta: "Interconsulta",
+};
+const NOTE_SECTIONS: { key: NoteKey; label: string; optional?: boolean }[] = [
   { key: "motivo", label: "Motivo de consulta" },
   { key: "subjetivo", label: "Subjetivo" },
+  { key: "antecedentes", label: "Antecedentes", optional: true },
   { key: "examen", label: "Examen físico" },
+  { key: "diagnostico", label: "Diagnóstico · CIE-10 sugerido, verificalo", optional: true },
   { key: "plan", label: "Plan" },
 ];
+/** Las secciones de esta nota (las opcionales solo si la nota las trae: las notas viejas no). */
+const sectionsOf = (n: ClinicalNote) => NOTE_SECTIONS.filter((s) => !s.optional || typeof n[s.key] === "string");
+const textOf = (n: ClinicalNote, k: NoteKey) => n[k] ?? "";
 
-const KIND_LABEL: Record<Proposal["kind"], string> = { rx: "Receta", lab: "Orden", turno: "Turno", msg: "Mensaje" };
+const KIND_LABEL: Record<Proposal["kind"], string> = {
+  rx: "Receta",
+  lab: "Orden",
+  turno: "Turno",
+  msg: "Mensaje",
+  ficha: "Ficha",
+  deriv: "Interconsulta",
+};
 
 const STEPS = ["Dictado", "Nota clínica", "Receta y órdenes", "Firma"];
 const STEP_IDX: Record<Phase, number> = { idle: 0, rec: 0, paused: 0, writing: 1, review: 2, signing: 3, signed: 4 };
@@ -64,10 +91,14 @@ export function ConsultaView({
   actor,
   appointmentId,
   onAppointmentChange,
+  patientId,
+  onPatientOpened,
 }: {
   actor: Actor;
   appointmentId: string | null;
   onAppointmentChange: (id: string | null) => void;
+  patientId?: string | null;
+  onPatientOpened?: () => void;
 }) {
   const [view, setView] = useState<View | null>(null);
   const [opening, setOpening] = useState(false);
@@ -99,6 +130,18 @@ export function ConsultaView({
     const go = () => open({ appointmentId });
     go();
   }, [appointmentId, open]);
+
+  // Sin turno, cada apertura crea un borrador: el ref evita abrir dos veces al montar.
+  const openedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!patientId || openedFor.current === patientId) return;
+    openedFor.current = patientId;
+    const go = async () => {
+      await open({ patientId });
+      onPatientOpened?.();
+    };
+    go();
+  }, [patientId, open, onPatientOpened]);
 
   if (!view) {
     return (
@@ -296,6 +339,8 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
   );
   const [done, setDone] = useState<string[]>(c.status === "signed" ? c.executed : []);
   const [failed, setFailed] = useState<string[]>([]);
+  /** Recetas con alerta que el profesional reconoció explícitamente. */
+  const [ack, setAck] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [consent, setConsent] = useState(c.transcript.length > 0);
   const [manual, setManual] = useState("");
@@ -303,6 +348,31 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
   const speech = useSpeechRecognition({
     onFinal: (text) => setLines((l) => [...l, { speaker: "?", text }]),
   });
+
+  // Transcripción en el servidor (voces separadas). Sigue la numeración de tramos si se retoma.
+  const serverStt = view.stt === "server";
+  const secondsRef = useRef(seconds);
+  useEffect(() => {
+    secondsRef.current = seconds;
+  });
+  const recorder = useChunkedRecorder({
+    firstBlock: c.transcript.reduce((max, l) => {
+      const m = /^b(\d+)-/.exec(l.voice ?? "");
+      return m ? Math.max(max, Number(m[1]) + 1) : max;
+    }, 0),
+    upload: async (blob, block) => {
+      const r = await fetch(`/api/consultations/${c.id}/audio?block=${block}&elapsed=${secondsRef.current}`, {
+        method: "POST",
+        headers: { "content-type": blob.type || "audio/webm" },
+        body: blob,
+      });
+      if (!r.ok) throw new Error("upload");
+      const j = (await r.json()) as { segments: Line[] };
+      if (j.segments.length) setLines((l) => [...l, ...j.segments]);
+    },
+  });
+  const micSupported = serverStt ? recorderSupported() : speech.supported;
+  const micError = serverStt ? recorder.error : speech.error;
 
   const rec = phase === "rec";
 
@@ -319,7 +389,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
   }, [rec]);
 
   // Escritura progresiva de la nota (la nota es real; el tipeo es solo la entrada en escena).
-  const total = note ? NOTE_SECTIONS.reduce((a, s) => a + note[s.key].length, 0) : 0;
+  const total = note ? sectionsOf(note).reduce((a, s) => a + textOf(note, s.key).length, 0) : 0;
   useEffect(() => {
     if (phase !== "writing" || !note) return;
     const id = setInterval(() => {
@@ -343,11 +413,13 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
 
   function startRec() {
     setError(null);
-    speech.start();
+    if (serverStt) void recorder.start();
+    else speech.start();
     setPhase("rec");
   }
   function pauseRec() {
-    speech.stop();
+    if (serverStt) void recorder.stop();
+    else speech.stop();
     setPhase("paused");
   }
   function addManual() {
@@ -358,17 +430,25 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
     if (phase === "idle") setPhase("paused");
   }
 
+  // Las líneas al día (las agregan las subidas de audio mientras esperamos que terminen).
+  const linesRef = useRef(lines);
+  useEffect(() => {
+    linesRef.current = lines;
+  });
+
   async function finish() {
-    speech.stop();
     setPhase("writing");
     setTyped(0);
     setNote(null);
     setError(null);
+    if (serverStt) await recorder.stop(); // espera a que se transcriba el último tramo
+    else speech.stop();
     try {
+      const segments = linesRef.current.map(({ text, gapMs, pitchHz, voice }) => ({ text, gapMs, pitchHz, voice }));
       const r = await fetch(`/api/consultations/${c.id}/note`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ segments: lines.map(({ text, gapMs, pitchHz }) => ({ text, gapMs, pitchHz })), durationSeconds: seconds }),
+        body: JSON.stringify({ segments, durationSeconds: seconds }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "No se pudo redactar la nota.");
@@ -391,9 +471,18 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
       const r = await fetch(`/api/consultations/${c.id}/sign`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ note, selected: Object.keys(selected).filter((k) => selected[k]) }),
+        body: JSON.stringify({
+          note,
+          selected: Object.keys(selected).filter((k) => selected[k]),
+          acknowledged: Object.keys(ack).filter((k) => ack[k]),
+        }),
       });
       const j = await r.json();
+      if (r.status === 409 && Array.isArray(j.rxAlerts)) {
+        // El servidor encontró alertas (pudo cambiar la ficha): las mostramos en cada receta.
+        const byId = new Map((j.rxAlerts as { id: string; alerts: NonNullable<Extract<Proposal, { kind: "rx" }>["alerts"]> }[]).map((x) => [x.id, x.alerts]));
+        setProposals((ps) => ps.map((p) => (p.kind === "rx" && byId.has(p.id) ? { ...p, alerts: byId.get(p.id) } : p)));
+      }
       if (!r.ok) throw new Error(j.error ?? "No se pudo firmar.");
       setDone(j.done);
       setFailed(j.failed ?? []);
@@ -404,9 +493,10 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
     }
   }
 
-  const canFinish = (rec || phase === "paused") && lines.length > 0;
+  const canFinish = (rec || phase === "paused") && (lines.length > 0 || (serverStt && rec));
   const showActs = phase === "review" || phase === "signing" || phase === "signed";
   const sel = proposals.filter((p) => selected[p.id]);
+  const needsAck = sel.some((p) => p.kind === "rx" && p.alerts?.length && !ack[p.id]);
   const stateLabel: Record<Phase, string> = {
     idle: "Tocá la esfera para dictar",
     rec: "Escuchando…",
@@ -474,7 +564,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
                 <div className="flex gap-2">
                   <button
                     onClick={() => (rec ? pauseRec() : startRec())}
-                    disabled={!consent || !speech.supported}
+                    disabled={!consent || !micSupported}
                     className={`${BTN_GHOST} h-[34px] px-3.5 text-neutral-200`}
                   >
                     {rec ? <PauseIcon size={14} /> : <MicrophoneIcon size={14} />}
@@ -498,16 +588,18 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
                 )}
               </>
             )}
-            {(speech.error || !speech.supported) && (
+            {(micError || !micSupported) && (
               <p className="max-w-[360px] text-center text-[12.5px] leading-[1.45] text-neutral-400">
-                {speech.error ??
-                  "Este navegador no transcribe en vivo (usá Chrome, Edge o Safari). Podés escribir lo conversado abajo."}
+                {micError ??
+                  (serverStt
+                    ? "Este navegador no puede grabar audio. Podés escribir lo conversado abajo."
+                    : "Este navegador no transcribe en vivo (usá Chrome, Edge o Safari). Podés escribir lo conversado abajo.")}
               </p>
             )}
           </div>
 
           <div className="flex justify-between px-6 pb-1.5 pt-3.5 text-[11px] uppercase tracking-[.08em] text-neutral-500">
-            <span>Transcripción en vivo</span>
+            <span>{serverStt ? "Transcripción" : "Transcripción en vivo"}</span>
             <span className="normal-case tracking-normal">Español (AR)</span>
           </div>
           <div
@@ -526,6 +618,11 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
                 <span className="text-[14px] leading-[1.55] text-neutral-200">{l.text}</span>
               </div>
             ))}
+            {serverStt && (rec || recorder.pending > 0) && (
+              <p className="text-[12.5px] text-neutral-500" aria-live="polite">
+                {recorder.pending > 0 ? "Transcribiendo…" : "Escuchando · el texto aparece en cada pausa"}
+              </p>
+            )}
             {speech.interim && (
               <div className="grid grid-cols-[62px_1fr] gap-2.5">
                 <SpeakerTag speaker="?" />
@@ -560,79 +657,6 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
         {/* Derecha: nota clínica */}
         <div className="flex min-h-0 flex-col">
           <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-8 py-[22px]">
-            <div className="flex flex-wrap items-baseline justify-between gap-3">
-              <h2 className="font-display text-[22px] font-medium leading-tight tracking-[-.01em]">Nota clínica</h2>
-              {phase === "writing" && (
-                <span className="flex items-center gap-2 text-[12.5px] text-neutral-400">
-                  <Pulse />
-                  Klavdia está redactando…
-                </span>
-              )}
-              {phase === "review" && (
-                <span className="text-[12.5px] text-neutral-400">Borrador · revisá y editá antes de firmar</span>
-              )}
-            </div>
-
-            {!note ? (
-              <NoteSkeleton />
-            ) : (
-              <NoteBody
-                note={note}
-                typed={phase === "writing" ? typed : Infinity}
-                editable={phase === "review"}
-                onChange={setNote}
-              />
-            )}
-
-            {showActs && note && (
-              <div className="flex animate-cl-in flex-col gap-2.5 [animation-duration:.4s]">
-                <FadeRule />
-                <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Acciones detectadas en el dictado</span>
-                {proposals.length === 0 ? (
-                  <p className="text-[13px] text-neutral-400">
-                    No se detectaron recetas, estudios ni controles en lo que dijiste.
-                  </p>
-                ) : (
-                  <div className="flex flex-col">
-                    {proposals.map((a, i) => {
-                      const on = Boolean(selected[a.id]);
-                      const blocked = a.kind === "turno" && !a.slotId;
-                      return (
-                        <button
-                          key={a.id}
-                          disabled={phase !== "review" || blocked}
-                          onClick={() => setSelected((s) => ({ ...s, [a.id]: !s[a.id] }))}
-                          aria-pressed={on}
-                          className={`grid animate-cl-in grid-cols-[18px_minmax(0,1fr)_auto] items-start gap-3 border-b border-neutral-800 py-3 text-left transition-colors disabled:cursor-default ${
-                            blocked ? "opacity-60" : ""
-                          }`}
-                          style={{ animationDelay: `${i * 0.08}s` }}
-                        >
-                          <span
-                            className={`mt-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-[5px] border-[1.5px] text-bg transition-colors ${
-                              on && !blocked ? "border-fg bg-fg" : "border-neutral-600"
-                            }`}
-                          >
-                            {on && !blocked && <CheckIcon size={11} weight="bold" />}
-                          </span>
-                          <span className="flex min-w-0 flex-col gap-0.5">
-                            <span className={`text-[14px] ${on && !blocked ? "" : "text-neutral-500"}`}>{a.title}</span>
-                            <span className="text-[12.5px] leading-[1.4] text-neutral-500">{a.detail}</span>
-                            {a.kind === "msg" && on && (
-                              <span className="mt-1 text-[12px] italic leading-[1.4] text-neutral-300">«{a.body}»</span>
-                            )}
-                          </span>
-                          <span className="rounded-pill border border-neutral-800 px-2 py-[2px] text-[11.5px] text-neutral-400">
-                            {KIND_LABEL[a.kind]}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
             {phase === "signed" && (
               <div className="flex animate-cl-in flex-col gap-1">
                 <div className="mb-2 flex flex-wrap items-center gap-3">
@@ -663,6 +687,147 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
               </div>
             )}
 
+            {phase !== "signed" && (
+              <div className="flex flex-wrap items-baseline justify-between gap-3">
+                <h2 className="font-display text-[22px] font-medium leading-tight tracking-[-.01em]">Nota clínica</h2>
+                {phase === "writing" && (
+                  <span className="flex items-center gap-2 text-[12.5px] text-neutral-400">
+                    <Pulse />
+                    Klavdia está redactando…
+                  </span>
+                )}
+                {phase === "signing" && <span className="text-[12.5px] text-neutral-400">No cierres esta pantalla</span>}
+                {phase === "review" && (
+                  <span className="text-[12.5px] text-neutral-400">Borrador · revisá y editá antes de firmar</span>
+                )}
+              </div>
+            )}
+
+            {!note && view.intake && <IntakePanel intake={view.intake} />}
+            {!note && <HistoryPanel history={view.history} />}
+
+            {!note ? (
+              <NoteSkeleton />
+            ) : (
+              <NoteBody
+                note={note}
+                typed={phase === "writing" ? typed : Infinity}
+                editable={phase === "review"}
+                onChange={setNote}
+              />
+            )}
+
+            {showActs && note?.considerar && note.considerar.length > 0 && (
+              <div className="flex animate-cl-in flex-col gap-1.5 rounded-md border border-neutral-800 px-3.5 py-3">
+                <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">A tener en cuenta</span>
+                {note.considerar.map((t) => (
+                  <span key={t} className="flex items-start gap-2 text-[13.5px] leading-[1.5] text-neutral-200">
+                    <WarningIcon size={13} className="mt-[4px] shrink-0 text-accent-300" />
+                    {t}
+                  </span>
+                ))}
+                <span className="text-[11.5px] text-neutral-500">Surgió de lo conversado o de la historia. No va en la nota.</span>
+              </div>
+            )}
+
+            {showActs && note?.sugerencias && note.sugerencias.length > 0 && (
+              <div className="flex animate-cl-in flex-col gap-2 rounded-md border border-neutral-800 px-3.5 py-3">
+                <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Ideas de la IA para considerar</span>
+                {note.sugerencias.map((sg) => (
+                  <div key={sg.texto} className="flex flex-col gap-0.5">
+                    <span className="text-[13.5px] leading-[1.5] text-neutral-200">
+                      <span className="mr-1.5 text-[11px] uppercase tracking-[.06em] text-accent-300">{SUGGESTION_LABEL[sg.tipo]}</span>
+                      {sg.texto}
+                    </span>
+                    <span className="text-[12px] leading-[1.45] text-neutral-500">{sg.fundamento}</span>
+                  </div>
+                ))}
+                <span className="text-[11.5px] text-neutral-500">Son ideas, no indicaciones. No van en la nota ni las ve el paciente.</span>
+              </div>
+            )}
+
+            {showActs && phase !== "signed" && note && (
+              <div className="flex animate-cl-in flex-col gap-2.5 [animation-duration:.4s]">
+                <FadeRule />
+                <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">
+                  {phase === "signing" ? "Ejecutando acciones" : "Acciones detectadas en el dictado"}
+                </span>
+                {proposals.length === 0 ? (
+                  <p className="text-[13px] text-neutral-400">
+                    No se detectaron recetas, estudios ni controles en lo que dijiste.
+                  </p>
+                ) : (
+                  <div className="flex flex-col">
+                    {proposals.map((a, i) => {
+                      const on = Boolean(selected[a.id]);
+                      const blocked = a.kind === "turno" && !a.slotId;
+                      const alerts = a.kind === "rx" ? (a.alerts ?? []) : [];
+                      return (
+                        <div key={a.id} className="flex flex-col">
+                        <button
+                          disabled={phase !== "review" || blocked}
+                          onClick={() => setSelected((s) => ({ ...s, [a.id]: !s[a.id] }))}
+                          aria-pressed={on}
+                          className={`grid animate-cl-in grid-cols-[18px_minmax(0,1fr)_auto] items-start gap-3 border-b border-neutral-800 py-3 text-left transition-colors disabled:cursor-default ${
+                            blocked ? "opacity-60" : ""
+                          }`}
+                          style={{ animationDelay: `${i * 0.08}s` }}
+                        >
+                          <span
+                            className={`mt-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-[5px] border-[1.5px] text-bg transition-colors ${
+                              on && !blocked ? "border-fg bg-fg" : "border-neutral-600"
+                            }`}
+                          >
+                            {on && !blocked && <CheckIcon size={11} weight="bold" />}
+                          </span>
+                          <span className="flex min-w-0 flex-col gap-0.5">
+                            <span className={`text-[14px] ${on && !blocked ? "" : "text-neutral-500"}`}>{a.title}</span>
+                            <span className="text-[12.5px] leading-[1.4] text-neutral-500">{a.detail}</span>
+                            {a.kind === "msg" && on && (
+                              <span className="mt-1 text-[12px] italic leading-[1.4] text-neutral-300">«{a.body}»</span>
+                            )}
+                            {a.kind === "deriv" && on && (
+                              <span className="mt-1 text-[12px] leading-[1.4] text-neutral-300">Para el colega: {a.summary}</span>
+                            )}
+                          </span>
+                          <span className="rounded-pill border border-neutral-800 px-2 py-[2px] text-[11.5px] text-neutral-400">
+                            {phase === "signing" && on && !blocked ? "En curso…" : KIND_LABEL[a.kind]}
+                          </span>
+                        </button>
+                        {alerts.length > 0 && on && (
+                          <div
+                            role="alert"
+                            className="mb-1 ml-[30px] mt-[-4px] flex flex-col gap-1.5 rounded-md border border-accent-700 px-3 py-2.5 text-[12.5px] leading-[1.45] text-accent-200"
+                          >
+                            {alerts.map((al) => (
+                              <span key={al.message} className="flex items-start gap-1.5">
+                                <WarningIcon size={13} className="mt-[2px] shrink-0" />
+                                <span>
+                                  <b className="font-medium">{al.kind === "alergia" ? "Alergia" : "Interacción"}
+                                  {al.severity === "alta" ? " · grave" : ""}:</b> {al.message}
+                                </span>
+                              </span>
+                            ))}
+                            <label className="mt-1 flex cursor-pointer items-center gap-2 text-neutral-300">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(ack[a.id])}
+                                disabled={phase !== "review"}
+                                onChange={(e) => setAck((k) => ({ ...k, [a.id]: e.target.checked }))}
+                                className="accent-[var(--cl-accent)]"
+                              />
+                              Lo revisé: emitir la receta igual
+                            </label>
+                          </div>
+                        )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {phase === "signed" && <InsumosPanel consultationId={c.id} appointmentId={view.appointment?.id} />}
 
             {error && (
@@ -679,9 +844,14 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
                 Nota + {sel.length} {sel.length === 1 ? "acción" : "acciones"} · todo queda en el expediente
               </span>
               <span className="flex-1" />
-              <button onClick={sign} disabled={phase === "signing"} className={`${BTN_PRIMARY} h-[38px] px-[18px] text-[14px]`}>
+              <button
+                onClick={sign}
+                disabled={phase === "signing" || needsAck}
+                title={needsAck ? "Hay recetas con alertas sin revisar" : undefined}
+                className={`${BTN_PRIMARY} h-[38px] px-[18px] text-[14px]`}
+              >
                 {phase === "signing" ? <Spinner /> : <SignatureIcon size={16} />}
-                {phase === "signing" ? "Firmando…" : "Firmar y enviar"}
+                {phase === "signing" ? "Firmando…" : needsAck ? "Revisá las alertas" : "Firmar y enviar"}
               </button>
             </div>
           )}
@@ -760,11 +930,10 @@ function NoteBody({
   onChange: (n: ClinicalNote) => void;
 }) {
   const sections = useMemo(() => {
-    const starts = NOTE_SECTIONS.map((_, i) =>
-      NOTE_SECTIONS.slice(0, i).reduce((a, prev) => a + note[prev.key].length, 0),
-    );
-    return NOTE_SECTIONS.map((s, i) => {
-      const text = note[s.key];
+    const list = sectionsOf(note);
+    const starts = list.map((_, i) => list.slice(0, i).reduce((a, prev) => a + textOf(note, prev.key).length, 0));
+    return list.map((s, i) => {
+      const text = textOf(note, s.key);
       const left = typed - starts[i];
       return { ...s, text, shown: left <= 0 ? null : text.slice(0, left), cur: left > 0 && left < text.length };
     });
@@ -901,6 +1070,62 @@ function InsumosPanel({ consultationId, appointmentId }: { consultationId: strin
           Descontar del stock
         </button>
       )}
+    </div>
+  );
+}
+
+/** Antes de escuchar: lo último que se sabe del paciente (consultas y estudios). Sin IA. */
+function HistoryPanel({ history }: { history: View["history"] }) {
+  if (!history.visits.length && !history.labs.length) {
+    return <p className="text-[13px] text-neutral-500">Primera consulta registrada de este paciente.</p>;
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Historia previa</span>
+      {history.visits.map((v, i) => (
+        <div key={`${v.date}-${i}`} className="border-b border-neutral-800 pb-2 text-[13px] leading-[1.5]">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="text-neutral-200">{v.motivo || "Consulta"}</span>
+            <span className="text-[12px] text-neutral-500">
+              {v.date}
+              {v.shared ? " · otro consultorio" : ""}
+            </span>
+          </div>
+          {v.diagnostico && <span className="block text-neutral-300">Dx: {v.diagnostico}</span>}
+          {v.plan && <span className="block text-neutral-400">Plan: {v.plan}</span>}
+          <span className="block text-[12px] text-neutral-500">{v.who}</span>
+        </div>
+      ))}
+      {history.labs.map((l, i) => (
+        <div key={`lab-${i}`} className="text-[13px] leading-[1.5] text-neutral-300">
+          <span className="text-neutral-200">{l.panel}</span> · {l.date} ·{" "}
+          {l.reviewed ? l.summary : <span className="text-accent-300">pendiente de revisar</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const INTAKE_ROWS: { key: keyof Intake; label: string }[] = [
+  { key: "motivo", label: "Por qué viene" },
+  { key: "sintomas", label: "Qué siente" },
+  { key: "desde", label: "Desde cuándo" },
+  { key: "medicacion", label: "Qué toma" },
+  { key: "estudios", label: "Estudios" },
+  { key: "preguntas", label: "Quiere preguntarte" },
+];
+
+/** Lo que el paciente escribió antes de venir (pre-consulta). Son sus palabras, sin procesar. */
+function IntakePanel({ intake }: { intake: Intake }) {
+  return (
+    <div className="flex flex-col gap-1.5 rounded-md border border-neutral-800 px-3.5 py-3">
+      <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Lo que contó antes de venir</span>
+      {INTAKE_ROWS.filter((r) => intake[r.key]).map((r) => (
+        <div key={r.key} className="text-[13.5px] leading-[1.5]">
+          <span className="text-neutral-500">{r.label}: </span>
+          <span className="text-neutral-200">{intake[r.key]}</span>
+        </div>
+      ))}
     </div>
   );
 }

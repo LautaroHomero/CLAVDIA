@@ -40,7 +40,7 @@ export function Composer({
       aria-pressed={speech.listening}
       onClick={() => (speech.listening ? speech.stop() : speech.start())}
       className={`flex shrink-0 items-center justify-center text-neutral-400 transition-colors hover:bg-accent-900 hover:text-accent-300 ${
-        variant === "movil" ? "h-10 w-10 rounded-full" : variant === "barra" ? "h-9 w-9 rounded-lg" : "h-[34px] w-[34px] rounded-md"
+        variant === "movil" ? "h-9 w-9 rounded-md border border-neutral-800 light:rounded-full light:border-transparent light:bg-neutral-900" : variant === "barra" ? "h-9 w-9 rounded-lg" : "h-[34px] w-[34px] rounded-md"
       } ${speech.listening ? "bg-accent-900 text-accent-300" : ""}`}
     >
       {speech.listening ? <StopIcon size={16} className="animate-pulse" /> : <MicrophoneIcon size={18} />}
@@ -60,25 +60,28 @@ export function Composer({
       aria-label="Mensaje para Klavdia"
       placeholder={speech.listening ? "Escuchando…" : placeholder}
       className={`min-w-0 flex-1 border-0 bg-transparent text-fg outline-none ${
-        variant === "movil" ? "h-10 text-[15px]" : variant === "barra" ? "h-9 text-[14px]" : "h-[34px] text-[14px]"
+        variant === "movil" ? "h-10 text-[15px] placeholder:text-neutral-600" : variant === "barra" ? "h-9 text-[14px]" : "h-[34px] text-[14px]"
       }`}
     />
   );
 
   if (variant === "movil") {
     return (
-      <div className="flex items-center gap-1.5 rounded-pill bg-surface py-1 pl-4 pr-1 shadow-sm">
-        {input}
-        {mic}
-        <button
-          type="button"
-          title="Enviar"
-          onClick={submit}
-          disabled={disabled || !value.trim()}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-accent text-accent-300 transition-colors hover:bg-accent-900 disabled:opacity-40"
-        >
-          <ArrowUpIcon size={17} />
-        </button>
+      <div className="flex flex-col gap-1">
+        <div className="flex h-12 items-center gap-2 rounded-md border border-neutral-800 bg-surface pl-3.5 pr-1.5 transition-colors focus-within:border-fg light:rounded-full light:border-transparent light:focus-within:border-fg">
+          {input}
+          {mic}
+          <button
+            type="button"
+            title="Enviar"
+            onClick={submit}
+            disabled={disabled || !value.trim()}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-accent bg-accent text-bg transition-opacity hover:opacity-85 disabled:opacity-40 light:rounded-full"
+          >
+            <ArrowUpIcon size={16} />
+          </button>
+        </div>
+        {speech.error && <span className="pl-1 text-[12px] text-neutral-400">{speech.error}</span>}
       </div>
     );
   }

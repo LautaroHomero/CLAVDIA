@@ -1,4 +1,5 @@
 import { PATIENT_BOOKING_OFF_MESSAGE, patientCanBook, resolveBookingItem } from "@/lib/domain/booking-policy";
+import { prescriptionAlerts } from "@/lib/domain/rx-safety";
 import { z } from "zod";
 import {
   addProviderPrice,
@@ -43,7 +44,6 @@ import {
   refundInvoice as refundInvoiceInDb,
   replacePatientNotice,
   resolvePatientNotice,
-  saveDailyReport,
   searchPatients,
   setAppointmentPrice,
   setAppointmentStatus,
@@ -51,6 +51,7 @@ import {
   setProviderFee,
   startAttention,
 } from "@/lib/db/repo";
+import { closeDay } from "@/lib/domain/close-day";
 import type { DayReport } from "@/lib/db/repo";
 import { listPendingRequests } from "@/lib/approvals/registry";
 import { buildPatientBriefing } from "@/lib/domain/briefing";
@@ -61,6 +62,7 @@ import {
   refreshWaitingNotices,
   rescheduleAppointment as rescheduleAppointmentSvc,
 } from "@/lib/domain/scheduling";
+import { recordAgentAction } from "@/lib/domain/agent-activity";
 import { resolveOrCreatePatient } from "@/lib/domain/patients";
 import {
   addStock as addStockLot,
@@ -68,8 +70,15 @@ import {
   removeStock as removeStockFefo,
   stockOverview,
 } from "@/lib/domain/stock";
-import { postText as postSlackText } from "@/lib/slack/client";
 import { todayIso, tomorrowIso, isStaleStart, shiftIso } from "@/lib/domain/clock";
+import {
+  changeRequestMessage,
+  checkAppointmentAccess,
+  checkRescheduleTarget,
+  needsSignOff,
+  requestChange,
+} from "@/lib/domain/appointment-access";
+import { consumeApproval } from "@/lib/approvals/registry";
 import { sendPushToPatient } from "@/lib/notify/push";
 import type { Actor, OrgRef, Role } from "@/lib/domain/types";
 import { requestHuman } from "./request-human";
@@ -252,7 +261,27 @@ async function registerPatientStep(
   };
 }
 
-async function registerProfessionalStep(
+type RegisterProfessionalInput = {
+  role?: "medico" | "recepcion";
+  dni: string;
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  specialty?: string;
+  roomLabel?: string;
+};
+
+async function registerProfessionalStep(input: RegisterProfessionalInput, ctx: ToolCtx) {
+  "use step";
+  // Un conflicto de identidad (DNI/email de otra cuenta) vuelve como mensaje, no como error que reintenta el paso.
+  try {
+    return await registerProfessional(input, ctx);
+  } catch (err) {
+    return { ok: false, error: `No se pudo dar de alta: ${(err as Error).message}` };
+  }
+}
+
+async function registerProfessional(
   {
     role,
     dni,
@@ -272,7 +301,6 @@ async function registerProfessionalStep(
   },
   ctx: ToolCtx,
 ) {
-  "use step";
   if (!actorOf(ctx)?.activeOrg?.canAdmin) {
     return { ok: false, error: "Solo la secretaría administrativa (o quien fundó el consultorio) puede dar de alta al equipo." };
   }
@@ -502,7 +530,7 @@ async function pendingApprovalsStep(_input: unknown, ctx: ToolCtx) {
   const items = await listPendingRequests(staffOrgId(ctx));
   return {
     count: items.length,
-    note: "La decisión se toma desde el panel o desde Slack, no desde el chat.",
+    note: "La decisión se toma desde el panel, no desde el chat.",
     requests: items.map((r) => ({
       token: r.token,
       kind: r.kind,
@@ -543,6 +571,9 @@ async function scheduleAppointmentStep(
   if (!slot || (await getProvider(slot.providerId))?.organizationId !== orgId) {
     return { ok: false, error: `El horario ${slotId} no existe en ese consultorio.` };
   }
+  if (actor?.role === "medico" && actor.activeOrg?.providerId && slot.providerId !== actor.activeOrg.providerId) {
+    return { ok: false, error: "Ese horario no es de tu agenda." };
+  }
   const forPatient = actor?.role === "paciente";
   if (forPatient && !(await patientCanBook(orgId, slot.providerId))) {
     return { ok: false, error: PATIENT_BOOKING_OFF_MESSAGE };
@@ -564,6 +595,7 @@ async function scheduleAppointmentStep(
     itemId: resolved.item?.id,
   });
   if (!res.ok) return res;
+  await recordAgentAction("agent.book", actor, res.appointment);
   const [org, provider] = await Promise.all([getOrganization(orgId), getProvider(res.appointment.providerId)]);
   return {
     ok: true,
@@ -579,18 +611,19 @@ async function scheduleAppointmentStep(
 async function cancelAppointmentStep({ appointmentId }: { appointmentId: string; reason: string }, ctx: ToolCtx) {
   "use step";
   const actor = actorOf(ctx);
+  if (!actor) return { ok: false, error: "Sin sesión." };
   const existing = await getAppointment(appointmentId);
   if (!existing) return { ok: false, error: `El turno ${appointmentId} no existe.` };
-  if (actor?.role === "paciente" && actor.patientId && existing.patientId !== actor.patientId) {
-    return { ok: false, error: "Ese turno no pertenece a tu ficha." };
+  // Mismas reglas que la pantalla (dueño, consultorio, agenda del médico, «solo recepción», ya empezó).
+  const access = await checkAppointmentAccess(actor, existing);
+  if (!access.ok) return { ok: false, error: access.error };
+  if (await needsSignOff(actor, existing)) {
+    const { duplicate } = await requestChange(actor, existing, "cancel");
+    return { ok: true, pending: true, message: changeRequestMessage("cancel", duplicate) };
   }
-  if (actor?.role !== "paciente" && staffOrgId(ctx) !== existing.organizationId) {
-    return { ok: false, error: "Ese turno es de otro consultorio." };
-  }
-  if (existing.status !== "scheduled")
-    return { ok: false, error: `El turno ${appointmentId} está ${existing.status}.` };
   const res = await cancelAppointmentSvc(appointmentId);
   if (!res.ok) return res;
+  await recordAgentAction("agent.cancel", actor, res.appointment);
   return {
     ok: true,
     appointmentId: res.appointment.id,
@@ -605,16 +638,20 @@ async function rescheduleAppointmentStep(
 ) {
   "use step";
   const actor = actorOf(ctx);
+  if (!actor) return { ok: false, error: "Sin sesión." };
   const existing = await getAppointment(appointmentId);
   if (!existing) return { ok: false, error: `El turno ${appointmentId} no existe.` };
-  if (actor?.role === "paciente" && actor.patientId && existing.patientId !== actor.patientId) {
-    return { ok: false, error: "Ese turno no pertenece a tu ficha." };
-  }
-  if (actor?.role !== "paciente" && staffOrgId(ctx) !== existing.organizationId) {
-    return { ok: false, error: "Ese turno es de otro consultorio." };
+  const access = await checkAppointmentAccess(actor, existing);
+  if (!access.ok) return { ok: false, error: access.error };
+  const target = await checkRescheduleTarget(existing, newSlotId);
+  if (!target.ok) return { ok: false, error: target.error };
+  if (await needsSignOff(actor, existing)) {
+    const { duplicate } = await requestChange(actor, existing, "reschedule", newSlotId);
+    return { ok: true, pending: true, message: changeRequestMessage("reschedule", duplicate) };
   }
   const res = await rescheduleAppointmentSvc(appointmentId, newSlotId);
   if (!res.ok) return res;
+  await recordAgentAction("agent.reschedule", actor, res.appointment);
   return {
     ok: true,
     previousAppointmentId: res.previousAppointmentId,
@@ -628,24 +665,52 @@ async function prescriptionRenewalStep(
   {
     patientId,
     medication,
-    approvedBy,
+    approvalToken,
     note,
-  }: { patientId: string; medication: string; approvedBy: string; note?: string },
+  }: { patientId: string; medication: string; approvalToken?: string; note?: string },
   ctx: ToolCtx,
 ) {
   "use step";
+  const actor = actorOf(ctx);
   const orgId = staffOrgId(ctx);
-  if (!orgId) return { ok: false, error: "Sin organización activa." };
+  if (!actor || !orgId) return { ok: false, error: "Sin organización activa." };
   if (!(await getPatient(patientId))) return { ok: false, error: `Paciente ${patientId} no existe.` };
+  if (!(await patientInOrg(patientId, orgId))) return { ok: false, error: "Ese paciente no está en este consultorio." };
+  // Una receta es una decisión clínica: la firma el/la profesional. Si la pide otro rol, el servidor
+  // exige una aprobación real (resuelta en el panel por un médico), no el nombre que diga el modelo.
+  let decidedBy = actor.name;
+  if (actor.role !== "medico") {
+    const ap = await consumeApproval(approvalToken, orgId, patientId);
+    if (!ap.ok) return { ok: false, error: ap.error };
+    if (ap.response.responderRole !== "medico") {
+      return { ok: false, error: "Una renovación de receta la tiene que aprobar un profesional, no recepción." };
+    }
+    decidedBy = ap.response.respondedBy ?? "profesional";
+  }
+  // Red de seguridad sin IA: con alergia o interacción registrada, por chat no se emite.
+  const patient = await getPatient(patientId);
+  const alerts = prescriptionAlerts(medication, {
+    allergies: patient?.allergies ?? [],
+    currentMeds: patient?.medications.map((m) => m.name) ?? [],
+  });
+  if (alerts.length) {
+    return {
+      ok: false,
+      error:
+        "No se emitió: hay alertas de seguridad. Contale cada una al profesional tal cual y decile que, si igual quiere " +
+        "recetarla, la emita desde la Consulta (ahí la confirma explícitamente).",
+      alerts: alerts.map((a) => a.message),
+    };
+  }
   const req = await createPrescriptionRequest({
     organizationId: orgId,
     patientId,
     medication,
     decision: "approved",
-    decidedBy: approvedBy,
+    decidedBy,
     note,
   });
-  return { ok: true, prescriptionRequestId: req.id, medication: req.medication, status: req.status };
+  return { ok: true, prescriptionRequestId: req.id, medication: req.medication, status: req.status, approvedBy: decidedBy };
 }
 
 async function sendPatientMessageStep(
@@ -656,19 +721,35 @@ async function sendPatientMessageStep(
   const orgId = staffOrgId(ctx);
   if (!orgId) return { ok: false, error: "Sin organización activa." };
   if (!(await getPatient(patientId))) return { ok: false, error: `Paciente ${patientId} no existe.` };
+  if (!(await patientInOrg(patientId, orgId))) return { ok: false, error: "Ese paciente no está en este consultorio." };
   const msg = await recordPatientMessage(orgId, patientId, message);
   return { ok: true, messageId: msg.id, sentAt: msg.sentAt };
 }
 
+/** Desde este monto, un reembolso pedido por recepción necesita aprobación de otra persona. */
+const REFUND_APPROVAL_FROM = 50_000;
+
 async function refundInvoiceStep(
-  { invoiceId, approvedBy }: { invoiceId: string; reason: string; approvedBy: string },
+  { invoiceId, approvalToken }: { invoiceId: string; reason: string; approvalToken?: string },
   ctx: ToolCtx,
 ) {
   "use step";
+  const actor = actorOf(ctx);
   const inv = await getInvoice(invoiceId);
-  if (!inv) return { ok: false, error: `La factura ${invoiceId} no existe.` };
+  if (!actor || !inv) return { ok: false, error: `La factura ${invoiceId} no existe.` };
   if (staffOrgId(ctx) !== inv.organizationId) {
     return { ok: false, error: "Esa factura es de otro consultorio." };
+  }
+  let approvedBy = actor.name;
+  if (actor.role !== "medico" && inv.amount >= REFUND_APPROVAL_FROM) {
+    const ap = await consumeApproval(approvalToken, inv.organizationId, invoiceId);
+    if (!ap.ok) return { ok: false, error: ap.error };
+    const r = ap.response;
+    if (r.responderUserId === actor.userId) return { ok: false, error: "El reembolso lo tiene que aprobar otra persona." };
+    if (r.responderRole !== "medico" && !r.responderIsAdmin) {
+      return { ok: false, error: "Un reembolso de este monto lo aprueba un profesional o un administrador." };
+    }
+    approvedBy = r.respondedBy ?? "equipo";
   }
   try {
     const done = await refundInvoiceInDb(invoiceId);
@@ -772,7 +853,12 @@ const describeRules = (rules: { weekday: number; startTime: string; endTime: str
 function canEditScheduleOf(ctx: ToolCtx, provider: { id: string; organizationId: string }): boolean {
   const actor = actorOf(ctx);
   if (!actor?.activeOrg || provider.organizationId !== actor.activeOrg.id) return false;
-  return (actor.role === "medico" && actor.activeOrg.providerId === provider.id) || Boolean(actor.activeOrg.canAdmin);
+  // Mismo criterio que `canEditProviderSchedule` (lib/auth/actor.ts).
+  return (
+    (actor.role === "medico" && actor.activeOrg.providerId === provider.id) ||
+    actor.role === "recepcion" ||
+    Boolean(actor.activeOrg.canAdmin)
+  );
 }
 
 async function getProviderScheduleStep({ provider }: { provider?: string }, ctx: ToolCtx) {
@@ -809,7 +895,7 @@ async function setProviderScheduleStep(
   const p = await getProvider(pid);
   if (!p) return { ok: false, error: "Profesional no encontrado." };
   if (!canEditScheduleOf(ctx, p)) {
-    return { ok: false, error: "Solo el propio profesional o la secretaría administrativa pueden cambiar este horario." };
+    return { ok: false, error: "Solo el propio profesional, recepción o un administrador pueden cambiar este horario." };
   }
   if (!Array.isArray(windows) || windows.length === 0) return { ok: false, error: "Indicá días y horario (ej. lunes a viernes de 9 a 13)." };
 
@@ -900,14 +986,24 @@ async function markAttendedStep({ appointmentId }: { appointmentId: string }, ct
   await setAppointmentStatus(appointmentId, "completed");
   const price = apt.price || (await priceForReason(apt.providerId, apt.reason));
   if (!apt.price) await setAppointmentPrice(appointmentId, price);
-  return { ok: true, appointmentId, status: "completed", price };
+  // Atender no es cobrar: el ingreso se registra cuando recepción cobra en Caja.
+  return {
+    ok: true,
+    appointmentId,
+    status: "completed",
+    precioEsperado: price,
+    message: "Quedó atendido y pendiente de cobro en Caja.",
+  };
 }
 
 function reportSummary(r: DayReport): Record<string, unknown> {
   return {
     date: r.date,
     recaudadoTotal: r.clinicRevenue,
+    porMedioDePago: r.byMethod,
+    ventasSinProfesional: r.otherRevenue,
     atendidosTotal: r.totalAttended,
+    atendidosSinCobrar: r.unsettledCount,
     porProfesional: r.providers
       .filter((p) => p.attendedCount + p.cancelledCount + p.stillScheduled > 0)
       .map((p) => ({
@@ -917,7 +1013,9 @@ function reportSummary(r: DayReport): Record<string, unknown> {
         cancelados: p.cancelledCount,
         pendientes: p.stillScheduled,
         recaudado: p.revenue,
-        detalle: p.attended.map((a) => `${a.time} ${a.patient} — ${a.reason} (${ars(a.price)})`),
+        detalle: p.attended.map(
+          (a) => `${a.time} ${a.patient} — ${a.reason} (${a.settled ? `cobrado ${ars(a.charged)}` : `sin cobrar, esperado ${ars(a.expected)}`})`,
+        ),
       })),
   };
 }
@@ -949,33 +1047,8 @@ async function dailyReportStep({ date, provider }: { date?: string; provider?: s
 
 async function closeDayStep({ date }: { date?: string }, ctx: ToolCtx) {
   "use step";
-  if (actorOf(ctx)?.role !== "recepcion") {
-    return { ok: false, error: "El cierre del día lo hace recepción." };
-  }
-  const orgId = staffOrgId(ctx);
-  if (!orgId) return { ok: false, error: "Sin organización activa." };
-  const day = date?.trim() || todayIso();
-  const by = actorOf(ctx)?.name ?? "Recepción";
-  const orgName = actorOf(ctx)?.activeOrg?.name ?? "el consultorio";
-  const clinic = await buildDayReport(orgId, day);
-
-  await saveDailyReport(orgId, day, "", by, clinic);
-  for (const p of clinic.providers) {
-    await saveDailyReport(orgId, day, p.providerId, by, await buildDayReport(orgId, day, p.providerId));
-  }
-
-  const lines = [
-    `*Cierre del día ${day} — ${orgName}*`,
-    `Atendidos: ${clinic.totalAttended} · Recaudado: ${ars(clinic.clinicRevenue)}`,
-    "",
-    ...clinic.providers
-      .filter((p) => p.attendedCount + p.cancelledCount > 0)
-      .map(
-        (p) => `• ${p.providerName} (${p.specialty}): ${p.attendedCount} atendidos, ${p.cancelledCount} cancelados — ${ars(p.revenue)}`,
-      ),
-  ];
-  const slackPosted = await postSlackText(lines.join("\n"));
-  return { ok: true, ...reportSummary(clinic), slackPosted };
+  const r = await closeDay(actorOf(ctx), date);
+  return r.ok ? { ok: true, ...reportSummary(r.report) } : r;
 }
 
 // ---------------------------------------------------------------------------
@@ -1341,11 +1414,11 @@ export const secretaryTools = {
 
   createPrescriptionRenewal: {
     description:
-      "Registra una renovación de receta YA APROBADA. Recepción/paciente: obtené primero la aprobación. Médico/a: directo para sus pacientes. Pasá en approvedBy quién la aprobó.",
+      "Registra una renovación de receta. Médico/a: directo para sus pacientes. Recepción: primero requestHumanApproval (la aprueba un profesional) y pasá el approvalToken que devuelve; sin eso el servidor la rechaza.",
     inputSchema: z.object({
       patientId: z.string(),
       medication: z.string(),
-      approvedBy: z.string(),
+      approvalToken: z.string().optional(),
       note: z.string().optional(),
     }),
     execute: prescriptionRenewalStep,
@@ -1360,8 +1433,8 @@ export const secretaryTools = {
 
   refundInvoice: {
     description:
-      "Marca una factura como reembolsada. Recepción: requiere requestHumanApproval previo si el monto es ≥ $50.000 o el motivo no es claro. Médico/a: directo. Pasá en approvedBy quién lo aprobó.",
-    inputSchema: z.object({ invoiceId: z.string(), reason: z.string(), approvedBy: z.string() }),
+      "Marca una factura como reembolsada. Recepción: si el monto es ≥ $50.000 (o el motivo no es claro), primero requestHumanApproval y pasá el approvalToken que devuelve; la aprueba otra persona (profesional o administrador). Médico/a: directo.",
+    inputSchema: z.object({ invoiceId: z.string(), reason: z.string(), approvalToken: z.string().optional() }),
     execute: refundInvoiceStep,
   },
 
@@ -1413,7 +1486,7 @@ export const secretaryTools = {
 
   setProviderSchedule: {
     description:
-      "ABRE o modifica la agenda de un profesional de ESTE consultorio: define los días y franjas en que atiende y genera sus turnos disponibles (el horario vale para siempre hasta que se cambie). Ej: lunes a viernes de 9:00 a 13:00 y martes y jueves de 15:00 a 18:00 → windows=[{days:[lunes..viernes],startTime:'09:00',endTime:'13:00'},{days:[martes,jueves],startTime:'15:00',endTime:'18:00'}]. `mode`: 'agregar' (default, suma a lo que ya tiene) o 'reemplazar' (pisa todo el horario — úsalo solo si piden cambiarlo por completo; antes mostrale el horario actual con getProviderSchedule). Turnos de 30 min. Solo el propio profesional o la secretaría administrativa. Sin aprobación.",
+      "ABRE o modifica la agenda de un profesional de ESTE consultorio: define los días y franjas en que atiende y genera sus turnos disponibles (el horario vale para siempre hasta que se cambie). Ej: lunes a viernes de 9:00 a 13:00 y martes y jueves de 15:00 a 18:00 → windows=[{days:[lunes..viernes],startTime:'09:00',endTime:'13:00'},{days:[martes,jueves],startTime:'15:00',endTime:'18:00'}]. `mode`: 'agregar' (default, suma a lo que ya tiene) o 'reemplazar' (pisa todo el horario — úsalo solo si piden cambiarlo por completo; antes mostrale el horario actual con getProviderSchedule). La duración de cada turno es la configurada para el profesional (30 min por defecto). Solo el propio profesional o la secretaría administrativa. Sin aprobación.",
     inputSchema: z.object({
       provider: z.string().optional().describe("Nombre o especialidad del profesional (el médico no lo necesita: es el suyo)"),
       windows: z
@@ -1467,7 +1540,7 @@ export const secretaryTools = {
 
   closeDay: {
     description:
-      "Cierre del día de ESTE consultorio (SOLO recepción): calcula, guarda y publica en Slack el resumen del consultorio y de cada profesional.",
+      "Cierre del día de ESTE consultorio (SOLO recepción): calcula y guarda el resumen del consultorio y de cada profesional.",
     inputSchema: z.object({ date: z.string().optional() }),
     execute: closeDayStep,
   },
@@ -1520,13 +1593,17 @@ export const secretaryTools = {
 
   requestHumanApproval: {
     description:
-      "Pausa el flujo y pide APROBACIÓN a una persona (Slack y/o panel). Devuelve { approved, note, respondedBy, timedOut }.",
+      "Pausa el flujo y pide APROBACIÓN a una persona (panel). Devuelve { approved, note, respondedBy, timedOut }.",
     inputSchema: z.object({
       action: z.string(),
       summary: z.string(),
       riskLevel: z.enum(["bajo", "medio", "alto"]).optional(),
       patientName: z.string().optional(),
       details: z.string().optional(),
+      subjectId: z
+        .string()
+        .optional()
+        .describe("Id de lo que se aprueba: patientId para una receta, invoiceId para un reembolso. Sin esto, la aprobación no sirve para ejecutarlo."),
     }),
     execute: async (
       input: {
@@ -1535,6 +1612,7 @@ export const secretaryTools = {
         riskLevel?: "bajo" | "medio" | "alto";
         patientName?: string;
         details?: string;
+        subjectId?: string;
       },
       ctx: ToolCtx,
     ) => {
@@ -1548,10 +1626,13 @@ export const secretaryTools = {
         details: input.details,
         riskLevel: input.riskLevel,
         patientName: input.patientName,
+        subjectId: input.subjectId,
         requestedBy: actorOf(ctx)?.name,
       });
       return {
         approved: res.approved ?? false,
+        /** Para createPrescriptionRenewal / refundInvoice: el servidor valida esta aprobación. */
+        approvalToken: ctx?.toolCallId,
         note: res.note,
         respondedBy: res.respondedBy,
         timedOut: res.timedOut ?? false,

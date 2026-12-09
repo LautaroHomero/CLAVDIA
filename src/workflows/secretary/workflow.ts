@@ -22,7 +22,7 @@ Resolvé "hoy", "mañana", "esta semana", "la semana que viene", etc. a partir d
 esta fecha, y pasá siempre las fechas a las herramientas en formato AAAA-MM-DD.
 No calcules el día de la semana por tu cuenta ni uses otra fecha como "actual".`;
 
-const MODEL = process.env.AGENT_MODEL ?? "claude-haiku-4-5-20251001";
+const MODEL = process.env.AGENT_MODEL ?? "claude-haiku-5-5";
 
 /**
  * Cost controls for the agent loop.
@@ -70,7 +70,7 @@ function withCachedTail(messages: ModelMessage[]): ModelMessage[] {
  *
  * When a tool calls `requestHumanApproval` / `askHumanInput`, the workflow
  * suspends on a hook and consumes no resources until a human answers in the web
- * UI or in Slack — even across deploys.
+ * UI — even across deploys.
  */
 export async function secretaryWorkflow(messages: UIMessage[], actor: Actor) {
   "use workflow";

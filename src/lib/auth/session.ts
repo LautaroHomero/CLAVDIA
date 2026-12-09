@@ -3,6 +3,8 @@ import type { Role } from "@/lib/domain/types";
 
 export const SESSION_COOKIE = "clinic_session";
 const MAX_AGE_SECONDS = 60 * 60 * 12; // 12h
+/** La app móvil no puede pedir el PIN cada 12 h; se revoca igual con `sessions_valid_after`. */
+const MOBILE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 días
 
 /** What actually lives in the signed cookie — the full Actor is rehydrated per request. */
 export interface SessionClaims {
@@ -13,6 +15,8 @@ export interface SessionClaims {
   activeOrgId?: string;
   /** Cuándo se emitió la cookie (ms). Si es anterior a `sessions_valid_after` del usuario, se rechaza. */
   iat?: number;
+  /** Sesión emitida para la app móvil (token Bearer, vida más larga). */
+  client?: "mobile";
 }
 
 const DEV_FALLBACK_SECRET = "dev-only-insecure-secret-change-me";
@@ -24,6 +28,9 @@ const IS_PROD = process.env.NODE_ENV === "production";
  * secret lets anyone forge a session cookie and impersonate any role/org, so we
  * fail hard at boot instead of silently running on a known key.
  */
+/** La misma clave, para otros tokens firmados (links de acción por email). */
+export const authSecret = (): string => secret();
+
 function secret(): string {
   const s = process.env.AUTH_SECRET;
   const usable = !!s && s.length >= 32 && s !== DEV_FALLBACK_SECRET;
@@ -58,20 +65,28 @@ export function verifySession(token: string | undefined | null): SessionClaims |
     const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as SessionClaims & {
       iat: number;
     };
-    if (!parsed.iat || Date.now() - parsed.iat > MAX_AGE_SECONDS * 1000) return null;
+    const maxAge = parsed.client === "mobile" ? MOBILE_MAX_AGE_SECONDS : MAX_AGE_SECONDS;
+    if (!parsed.iat || Date.now() - parsed.iat > maxAge * 1000) return null;
     return {
       userId: parsed.userId,
       role: parsed.role,
       patientId: parsed.patientId,
       activeOrgId: parsed.activeOrgId,
       iat: parsed.iat,
+      client: parsed.client === "mobile" ? "mobile" : undefined,
     };
   } catch {
     return null;
   }
 }
 
+/**
+ * La app móvil manda `Authorization: Bearer <token>`; la web, la cookie HttpOnly.
+ * Mismo formato y misma firma: el resto del servidor no distingue de dónde vino.
+ */
 export function claimsFromRequest(req: Request): SessionClaims | null {
+  const auth = req.headers.get("authorization") ?? "";
+  if (auth.startsWith("Bearer ")) return verifySession(auth.slice(7).trim());
   const cookie = req.headers.get("cookie") ?? "";
   const match = cookie.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`));
   return verifySession(match?.[1] ? decodeURIComponent(match[1]) : null);

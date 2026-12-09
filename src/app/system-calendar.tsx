@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Elapsed } from "./ui";
+import { ChargeDialog } from "./charge-form";
 import {
   BTN,
   BTN_DARK,
@@ -318,8 +319,8 @@ export function MonthCalendar({
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
       <div className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center gap-2">
-          <button className={navBtn} onClick={() => shift(-1)} aria-label="Anterior">‹</button>
-          <button className={navBtn} onClick={() => shift(1)} aria-label="Siguiente">›</button>
+          <button className={navBtn} onClick={() => shift(-1)} aria-label={view === "day" ? "Día anterior" : view === "week" ? "Semana anterior" : "Mes anterior"}>‹</button>
+          <button className={navBtn} onClick={() => shift(1)} aria-label={view === "day" ? "Día siguiente" : view === "week" ? "Semana siguiente" : "Mes siguiente"}>›</button>
           <span className="ml-1 font-display text-[20px] font-medium tracking-[-.01em] text-ink">
             {view === "day"
               ? dayLong(date)
@@ -794,7 +795,7 @@ function NewAppointment({
     <>
       <div className="flex items-center justify-between">
         <p className="text-[16px] font-semibold text-ink">Nuevo turno</p>
-        <button className="text-[12px] text-muted hover:text-ink" onClick={onClose}>cerrar</button>
+        <button className="text-[12px] text-muted hover:text-ink" onClick={onClose}>Cerrar</button>
       </div>
       <div className="space-y-1.5">
         <p className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Horario</p>
@@ -839,7 +840,7 @@ function NewAppointment({
       </div>
       <span className="flex-1" />
       <button className={`${BTN_DARK} h-11 text-[14px]`} disabled={busy || !patient} onClick={book}>
-        {patient ? `Agendar ${WD_LONG[parse(date).getDay()]} ${parse(date).getDate()} · ${slot.time}` : "Elegí un paciente"}
+        {patient ? `Agendar ${WD_SHORT[(parse(date).getDay() + 6) % 7]} ${parse(date).getDate()} · ${slot.time}` : "Elegí un paciente"}
       </button>
       <p className="-mt-2 text-center text-[11px] text-muted">Klavdia le confirma al paciente por WhatsApp.</p>
       {error && (
@@ -867,6 +868,7 @@ function AppointmentDetail({
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [charging, setCharging] = useState<"cobro" | "seña" | null>(null);
   const canAct = a.manage.canCancel || a.manage.canReschedule;
   // Ya llegó la hora y nadie lo cerró: se puede dar por atendido o por ausente (si no, a la hora se marca ausente solo).
   const open = a.status === "scheduled" || a.status === "in-progress";
@@ -916,7 +918,7 @@ function AppointmentDetail({
           Turno · {STATUS_LABEL[a.status]}
           {a.status === "in-progress" && a.startedAt && <> · <Elapsed startedAt={a.startedAt} /></>}
         </p>
-        <button className="text-[12px] text-muted hover:text-ink" onClick={onClose}>cerrar</button>
+        <button className="text-[12px] text-muted hover:text-ink" onClick={onClose}>Cerrar</button>
       </div>
       <div className="space-y-1">
         <p className="font-display text-[24px] font-medium leading-tight tracking-[-.01em] text-ink">{a.patientName}</p>
@@ -932,6 +934,30 @@ function AppointmentDetail({
         <p className="text-[12px] text-muted">{a.providerName} · {a.reason}</p>
       </div>
       <span className="flex-1" />
+      {charging && (
+        <ChargeDialog
+          appointmentId={a.id}
+          who={`${a.patientName} · ${a.providerName}`}
+          kind={charging}
+          onClose={() => setCharging(null)}
+          onDone={(m) => {
+            setCharging(null);
+            onDone(m);
+          }}
+        />
+      )}
+      {(a.status === "scheduled" || a.status === "completed") && !ask && (
+        <div className="flex gap-2">
+          {a.status === "scheduled" && (
+            <button className={`${BTN} h-10 flex-1 text-[13px]`} onClick={() => setCharging("seña")}>
+              Cobrar seña
+            </button>
+          )}
+          <button className={`${BTN} h-10 flex-1 text-[13px]`} onClick={() => setCharging("cobro")}>
+            {a.status === "completed" ? "Cobrar" : "Cobrar ahora"}
+          </button>
+        </div>
+      )}
       {a.manage.blockedReason && !canAct && <p className="text-[12px] text-muted">{a.manage.blockedReason}</p>}
       {started && !ask && (
         <div className="flex flex-col gap-2">

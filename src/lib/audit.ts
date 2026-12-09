@@ -8,19 +8,28 @@ export type AuditAction =
   | "auth.login_locked"
   | "auth.pin_changed"
   | "auth.logout_all"
+  | "auth.contact_changed"
   | "patient.read"
   | "patient.update"
+  | "patient.lookup_dni"
+  | "patient.sharing"
   | "consultation.open"
   | "consultation.read"
+  | "consultation.audio"
   | "consultation.note"
   | "consultation.sign"
-  | "appointment.flow";
+  | "appointment.flow"
+  | "agent.book"
+  | "agent.cancel"
+  | "agent.reschedule";
 
 interface AuditEntry {
   action: AuditAction;
   actor?: Pick<Actor, "userId" | "role" | "activeOrg"> | null;
   /** Para eventos de login, donde todavía no hay Actor. */
   userId?: string;
+  /** Si el actor no tiene consultorio activo (paciente), el del recurso. */
+  organizationId?: string;
   resourceType?: string;
   resourceId?: string;
   patientId?: string;
@@ -37,7 +46,7 @@ export async function audit(e: AuditEntry): Promise<void> {
   try {
     await getSql()`
       INSERT INTO audit_log (user_id, role, organization_id, action, resource_type, resource_id, patient_id, ip, detail)
-      VALUES (${e.actor?.userId ?? e.userId ?? null}, ${e.actor?.role ?? null}, ${e.actor?.activeOrg?.id ?? null},
+      VALUES (${e.actor?.userId ?? e.userId ?? null}, ${e.actor?.role ?? null}, ${e.organizationId ?? e.actor?.activeOrg?.id ?? null},
               ${e.action}, ${e.resourceType ?? null}, ${e.resourceId ?? null}, ${e.patientId ?? null},
               ${e.req ? clientIp(e.req) : null}, ${e.detail ?? null})`;
   } catch (err) {

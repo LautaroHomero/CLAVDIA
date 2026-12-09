@@ -29,7 +29,7 @@ haga falta.
   [`hooks.ts`](src/workflows/secretary/hooks.ts) +
   [`request-human.ts`](src/workflows/secretary/request-human.ts). La fila
   `pending_requests` en Postgres es la fuente de verdad compartida entre el
-  workflow, el panel de la UI y el webhook de Slack — no un `Map` en memoria.
+  workflow y el panel de la UI — no un `Map` en memoria.
 - **Respuestas directas sin IA**: antes de arrancar el agente, `/api/chat`
   contesta desde la base las consultas típicas de solo lectura (agenda,
   próximo paciente, pendientes, caja, demora, datos del consultorio) —
@@ -66,13 +66,15 @@ cp .env.example .env.local     # ANTHROPIC_API_KEY, AUTH_SECRET, DATABASE_URL(_D
 npm run db:migrate             # aplica migraciones nuevas contra DATABASE_URL_DIRECT
 npm run dev                    # http://localhost:3000
 npm run lint
+npm test
 npm run build
 ```
 
-No hay suite de tests automatizada todavía — la verificación es manual: la
-guía de prueba paso a paso está en el §10 del README (usuarios sembrados,
-casos A1–D2). Si vas a agregar tests, arrancá por lo que ya tiene mayor riesgo
-de romperse en silencio: `scheduling.ts` y el scoping por rol/organización.
+`npm test` corre la suite de `tests/` con Node puro (sin dependencias ni base:
+la base se reemplaza con `mock.module`). Cubre permisos sobre turnos,
+transiciones del día, aprobaciones y la seguridad de recetas. El resto se
+verifica a mano con la guía del §10 del README (usuarios sembrados, casos
+A1–D2). Al tocar `scheduling.ts`, permisos o `rx-safety.ts`, sumá el test.
 
 ## Convenciones a respetar
 

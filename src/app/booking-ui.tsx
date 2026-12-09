@@ -25,11 +25,11 @@ export const dayLabel = (date: string) => {
 
 export const chipCls = (on: boolean) =>
   `h-9 shrink-0 rounded-pill border px-3.5 text-[13px] transition-colors disabled:opacity-40 ${
-    on ? "border-accent bg-accent text-bg" : "border-neutral-800 text-neutral-200 hover:bg-accent-900"
+    on ? "border-accent bg-accent text-bg" : "border-neutral-800 text-neutral-400 hover:border-accent hover:bg-accent hover:text-bg"
   }`;
 
 export const FIELD =
-  "h-11 w-full min-w-0 rounded-md border border-neutral-800 bg-surface px-3 text-[14px] text-fg transition-colors placeholder:text-neutral-500 focus:border-fg focus:outline-none light:rounded-full light:border-transparent light:bg-neutral-900 light:px-4";
+  "h-11 w-full min-w-0 rounded-md border border-neutral-800 bg-bg px-3 text-[14px] text-fg transition-colors placeholder:text-neutral-600 focus:border-fg focus:outline-none light:rounded-full light:border-transparent light:bg-neutral-900 light:px-4";
 
 /** Tira horizontal de días con horarios libres ("Mié / 2"). */
 export function DayStrip({ days, active, onPick }: { days: string[]; active: string; onPick: (d: string) => void }) {
@@ -45,7 +45,7 @@ export function DayStrip({ days, active, onPick }: { days: string[]; active: str
             aria-label={dayLabel(d)}
             onClick={() => onPick(d)}
             className={`flex h-[58px] min-w-[54px] shrink-0 flex-col items-center justify-center gap-px rounded-[14px] border px-2.5 transition-colors ${
-              on ? "border-accent bg-accent text-bg" : "border-neutral-800 text-neutral-200 hover:bg-accent-900"
+              on ? "border-accent bg-accent text-bg" : "border-neutral-800 text-neutral-400 hover:border-accent hover:bg-accent hover:text-bg"
             }`}
           >
             <span className="text-[11px]">{p.wd}</span>

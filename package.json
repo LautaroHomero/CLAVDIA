@@ -7,11 +7,13 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node --import ./tests/register.mjs --experimental-test-module-mocks --test --test-reporter=spec \"tests/**/*.test.ts\"",
     "db:migrate": "tsx scripts/migrate.mts",
     "push:test": "tsx scripts/push-test.mts",
     "user:set-pin": "tsx scripts/set-pin.mts",
     "db:encrypt": "tsx scripts/encrypt-existing.mts",
-    "db:seed-demo": "tsx scripts/seed-demo.mts"
+    "db:seed-demo": "tsx scripts/seed-demo.mts",
+    "db:seed-flujo": "tsx scripts/seed-flujo.mts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.50",

@@ -46,7 +46,7 @@ const VOCAB: Record<Intent, string[]> = {
   agenda: ["agenda", "turnos", "turno", "pacientes", "paciente", "citas", "consultas", "atender", "atiendo", "dia"],
   proximo: ["proximo", "siguiente", "sigue", "paciente", "turno", "toca", "quien", "ahora"],
   pendientes: ["pendiente", "pendientes", "aprobar", "aprobacion", "aprobaciones", "bandeja", "pedidos", "pedido", "revisar"],
-  caja: ["caja", "recaudado", "recaudacion", "recaude", "recaudamos", "cobrado", "cobre", "cobramos", "facturado", "plata", "ingresos"],
+  caja: ["caja", "recaudado", "recaudacion", "recaude", "recaudamos", "cobrado", "cobre", "cobramos", "facturado", "plata", "ingresos", "llevamos", "llevo"],
   demora: ["demora", "demorado", "demorada", "atrasado", "atrasada", "retraso", "atraso", "horario", "llamar", "falta"],
   consultorio: ["direccion", "donde", "queda", "horarios", "telefono", "consultorio", "ubicacion", "atienden"],
 };
@@ -192,7 +192,7 @@ async function answerStaff(actor: Actor, intent: Intent, day: Day): Promise<stri
       );
       return `Hay **${pending.length}** ${pending.length === 1 ? "pedido pendiente" : "pedidos pendientes"}:\n\n${lines.join(
         "\n",
-      )}\n\nSe resuelven desde **Aprobaciones** (o Slack).`;
+      )}\n\nSe resuelven desde **Aprobaciones** .`;
     }
     case "caja": {
       const r = await buildDayReport(org.id, todayIso(), pid);
@@ -205,7 +205,9 @@ async function answerStaff(actor: Actor, intent: Intent, day: Day): Promise<stri
             .join("\n")}`;
       return `**Caja de hoy**${pid ? " (lo tuyo)" : ` · ${org.name}`}: **${ars(r.clinicRevenue)}** con ${r.totalAttended} ${
         r.totalAttended === 1 ? "atendido" : "atendidos"
-      } y ${pending} ${pending === 1 ? "turno pendiente" : "turnos pendientes"}.${per}`;
+      } y ${pending} ${pending === 1 ? "turno pendiente" : "turnos pendientes"}.${
+        r.unsettledCount ? ` Ojo: ${r.unsettledCount} ${r.unsettledCount === 1 ? "atendido sin cobrar" : "atendidos sin cobrar"}.` : ""
+      }${per}`;
     }
     case "demora": {
       const providers = pid ? [pid] : (await listProviders(org.id, { activeOnly: true })).map((p) => p.id);

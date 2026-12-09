@@ -1,82 +1,307 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { Actor } from "@/lib/domain/types";
 import type { DayReport } from "@/lib/db/repo";
 import { usePoll } from "./assistant/panels";
+import { BTN, BTN_DARK } from "./system-shared";
+import { BIG, Page } from "./page-ui";
+import { ars, send } from "./precios-view";
+import { ChargeDialog, METHOD_LABEL } from "./charge-form";
 import { Pill, SECTION_TITLE } from "./ui";
 
-const ars = (n: number) => `$${n.toLocaleString("es-AR")}`;
+interface ChargeRow {
+  id: string;
+  kind: "cobro" | "seña";
+  appointmentStart: string | null;
+  patientName: string | null;
+  providerName: string | null;
+  total: number;
+  method: string;
+  note: string;
+  status: "paid" | "voided";
+  createdAt: string;
+  createdByName: string;
+  voidReason: string | null;
+  lines: { name: string; quantity: number; listPrice: number | null; amount: number }[];
+}
+interface LinkRow {
+  id: string;
+  kind: "cobro" | "seña";
+  title: string;
+  amount: number;
+  patientName: string | null;
+  payUrl: string | null;
+  expiresAt: string;
+  createdAt: string;
+}
+interface Pending {
+  appointmentId: string;
+  start: string;
+  patientName: string;
+  providerName: string;
+  reason: string;
+  expected: number;
+  deposits: number;
+}
 
-/** Caja del día: lectura. El cierre (con publicación en Slack) se pide al asistente. */
+const dayLabel = (iso: string) => {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return `${d}/${m}${y === new Date().getFullYear().toString() ? "" : `/${y}`}`;
+};
+
+const LIST = "flex flex-col divide-y divide-neutral-800 border-y border-neutral-800";
+
+/**
+ * Caja del día. Ingreso = cobro: lo que se cobró hoy (turnos, señas, prácticas sin turno, productos)
+ * y los atendidos que todavía no se cobraron. Los totales van al costado.
+ */
 export function CajaView({ actor }: { actor: Actor }) {
-  const [data] = usePoll<{ report: DayReport; closed: boolean; today: string }>("/api/daily-report", 10000);
+  const [data, refreshReport] = usePoll<{ report: DayReport; closed: boolean; today: string }>("/api/daily-report", 10000);
+  const date = data?.report.date;
+  const [charges, refreshCharges] = usePoll<{ ok: boolean; charges: ChargeRow[] }>(date ? `/api/charges?from=${date}&to=${date}` : null, 10000);
+  const [pending, refreshPending] = usePoll<{ ok: boolean; pending: Pending[] }>("/api/charges/pending", 15000);
+  const [links, refreshLinks] = usePoll<{ ok: boolean; links: LinkRow[] }>("/api/payments/links", 15000);
+  const [canVoid, setCanVoid] = useState(false);
+  const [dialog, setDialog] = useState<{ appointmentId?: string; who?: string } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/prices", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => setCanVoid(Boolean(d.canEdit)))
+      .catch(() => {});
+  }, []);
+
+  const done = (m: string) => {
+    setMsg(m);
+    refreshReport();
+    refreshCharges();
+    refreshPending();
+    refreshLinks();
+  };
+
   const r = data?.report;
-  const pending = r?.providers.reduce((a, p) => a + p.stillScheduled, 0) ?? 0;
-  const cancelled = r?.providers.reduce((a, p) => a + p.cancelledCount, 0) ?? 0;
+  const scheduled = r?.providers.reduce((a, p) => a + p.stillScheduled, 0) ?? 0;
+  const pend = pending?.pending ?? [];
+  const toCollect = pend.reduce((a, p) => a + Math.max(p.expected - p.deposits, 0), 0);
+  const list = charges?.charges ?? [];
+  const openLinks = links?.links ?? [];
+  const byProvider = r?.providers.filter((p) => p.revenue > 0 || p.attendedCount > 0) ?? [];
+  const day = date ? new Date(`${date}T12:00:00`).toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" }).replace(",", "") : "";
+
+  async function closeDay() {
+    const warn = pend.length > 0 ? ` Quedan ${pend.length} atendidos sin cobrar.` : "";
+    if (!confirm(`¿Cerrar la caja de hoy?${warn} Se guarda el resumen del consultorio y de cada profesional.`)) return;
+    setClosing(true);
+    const res = await send("/api/daily-report", "POST", {});
+    setClosing(false);
+    done(res.ok ? "Caja cerrada. El resumen quedó guardado." : (res.error ?? "No se pudo cerrar."));
+  }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 items-end gap-3.5 px-7 pb-2 pt-7 sm:px-10">
-        <div className="flex flex-col">
-          <h2 className="font-display text-[26px] font-medium leading-tight tracking-[-.01em]">Caja</h2>
-          <span className="mt-1.5 text-[14px] text-neutral-400">
-            {actor.role === "medico" ? "Lo tuyo" : "Todo el consultorio"} · {actor.activeOrg?.name}
-          </span>
-        </div>
-        <span className="flex-1" />
-        {data && <Pill>{data.closed ? "Día cerrado" : "Día abierto"}</Pill>}
-      </header>
-      <div className="flex-1 overflow-y-auto px-7 py-6 sm:px-10">
-        {!r ? (
-          <p className="text-[13px] text-neutral-500">Cargando…</p>
-        ) : (
-          <div className="flex max-w-[860px] flex-col gap-7">
-            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-              {[
-                ["Recaudado", ars(r.clinicRevenue)],
-                ["Atendidos", String(r.totalAttended)],
-                ["Pendientes", String(pending)],
-                ["Cancelados", String(cancelled)],
-              ].map(([k, v], i) => (
-                <div key={k} className="cl-stagger flex flex-col gap-1 rounded-lg bg-surface px-4 py-3.5 shadow-sm" style={{ "--i": i + 2 } as React.CSSProperties}>
-                  <span className={SECTION_TITLE}>{k}</span>
-                  <span className="text-[24px] font-medium tabular-nums tracking-[-.015em]">{v}</span>
-                </div>
-              ))}
-            </div>
-            {r.providers.map((p) => (
-              <section key={p.providerId} className="flex flex-col gap-2.5">
-                <h3 className={`${SECTION_TITLE} flex justify-between`}>
-                  <span>
-                    {p.providerName} · {p.specialty}
-                  </span>
-                  <span className="normal-case tracking-normal">{ars(p.revenue)}</span>
-                </h3>
-                {p.attended.length === 0 ? (
-                  <p className="text-[13px] text-neutral-400">Sin atenciones cobradas todavía.</p>
+    <Page
+      title="Caja"
+      subtitle={`${day ? `Hoy, ${day} · ` : ""}${actor.role === "medico" ? "Lo tuyo" : "Todo el consultorio"}`}
+      flash={msg}
+      actions={
+        <>
+          {data && actor.role === "recepcion" && <Pill>{data.closed ? "Día cerrado" : "Día abierto"}</Pill>}
+          {data && actor.role === "recepcion" && (
+            <button type="button" className={`${BTN} ${BIG}`} disabled={closing} onClick={closeDay}>
+              {data.closed ? "Volver a cerrar" : "Cerrar caja"}
+            </button>
+          )}
+          <button type="button" className={`${BTN_DARK} ${BIG}`} onClick={() => setDialog({})}>
+            Registrar cobro
+          </button>
+        </>
+      }
+    >
+      {dialog && (
+        <ChargeDialog
+          appointmentId={dialog.appointmentId}
+          who={dialog.who}
+          onClose={() => setDialog(null)}
+          onDone={(m) => {
+            setDialog(null);
+            done(m);
+          }}
+        />
+      )}
+
+      {!r ? (
+        <p className="text-[13px] text-neutral-500">Cargando…</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            {[
+              ["Cobrado hoy", ars(r.clinicRevenue)],
+              ["Por cobrar", ars(toCollect)],
+              ["Atendidos", String(r.totalAttended)],
+              ["Por atender", String(scheduled)],
+            ].map(([k, v], i) => (
+              <div key={k} className="cl-stagger flex flex-col gap-1 rounded-lg bg-surface px-4 py-3.5 shadow-sm" style={{ "--i": i + 2 } as React.CSSProperties}>
+                <span className={SECTION_TITLE}>{k}</span>
+                <span className="text-[24px] font-medium tabular-nums tracking-[-.015em]">{v}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_260px]">
+            <div className="flex min-w-0 flex-col gap-7">
+              <section className="flex flex-col gap-1.5">
+                <h3 className={SECTION_TITLE}>Atendidos sin cobrar · {pend.length}</h3>
+                {pend.length === 0 ? (
+                  <p className="text-[13px] text-neutral-400">No queda nadie sin cobrar.</p>
                 ) : (
-                  <div className="grid grid-cols-[52px_1fr_auto] gap-x-3 gap-y-1.5 text-[13px]">
-                    {p.attended.map((a, i) => (
-                      <div key={i} className="contents">
-                        <span className="tabular-nums text-neutral-500">{a.time}</span>
-                        <span className="truncate">
-                          {a.patient} <span className="text-neutral-500">· {a.reason}</span>
+                  <div className={LIST}>
+                    {pend.map((p) => (
+                      <div key={p.appointmentId} className="flex flex-wrap items-center gap-3 py-3 text-[13.5px]">
+                        <span className="w-12 shrink-0 tabular-nums text-neutral-500">
+                          {p.start.slice(0, 10) === date ? p.start.slice(11, 16) : dayLabel(p.start)}
                         </span>
-                        <span className="tabular-nums text-neutral-300">{ars(a.price)}</span>
+                        <span className="min-w-[140px] flex-1">
+                          {p.patientName}
+                          <span className="block text-[12.5px] text-neutral-500">
+                            {[p.reason, p.providerName, p.deposits > 0 ? `seña ${ars(p.deposits)}` : ""].filter(Boolean).join(" · ")}
+                          </span>
+                        </span>
+                        <span className="tabular-nums">{ars(Math.max(p.expected - p.deposits, 0))}</span>
+                        <button type="button" className={BTN_DARK} onClick={() => setDialog({ appointmentId: p.appointmentId, who: `${p.patientName} · ${p.providerName}` })}>
+                          Cobrar
+                        </button>
                       </div>
                     ))}
                   </div>
                 )}
               </section>
-            ))}
-            {actor.role === "recepcion" && !data?.closed && (
-              <p className="text-[13px] leading-normal text-neutral-400">
-                Para cerrar el día y publicar el resumen en Slack, pedíselo al Asistente: «cerrá la caja de hoy».
-              </p>
-            )}
+
+              <section className="flex flex-col gap-1.5">
+                <h3 className={SECTION_TITLE}>Cobros de hoy · {list.filter((c) => c.status === "paid").length}</h3>
+                {list.length === 0 ? (
+                  <p className="text-[13px] text-neutral-400">
+                    Todavía no se cobró nada hoy. Los turnos se cobran desde Hoy («Atendido y cobrar»); lo que no tiene turno, con «Registrar cobro».
+                  </p>
+                ) : (
+                  <div className={LIST}>
+                    {list.map((c) => (
+                      <ChargeLineView key={`${c.id}:${c.status}`} c={c} canVoid={canVoid} onDone={done} />
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            <div className="flex flex-col gap-6">
+              {r.byMethod.length > 0 && (
+                <Totals title="Por medio de pago" rows={r.byMethod.map((m) => [METHOD_LABEL[m.method] ?? m.method, ars(m.total)])} />
+              )}
+              {(byProvider.length > 0 || r.otherRevenue > 0) && (
+                <Totals
+                  title="Por profesional"
+                  rows={[
+                    ...byProvider.map((p) => [p.providerName, ars(p.revenue)]),
+                    ...(r.otherRevenue > 0 ? [["Mostrador", ars(r.otherRevenue)]] : []),
+                  ]}
+                />
+              )}
+              {openLinks.length > 0 && (
+                <section>
+                  <h3 className={`${SECTION_TITLE} mb-1`}>Links pendientes</h3>
+                  {openLinks.map((l) => (
+                    <div key={l.id} className="flex flex-col gap-2 border-b border-neutral-800 py-2.5 text-[13.5px] last:border-b-0">
+                      <span className="flex justify-between gap-2">
+                        <span className="min-w-0 truncate">{l.patientName ?? l.title}</span>
+                        <span className="tabular-nums">{ars(l.amount)}</span>
+                      </span>
+                      <span className="text-[12px] text-neutral-500">
+                        {l.title} · vence {dayLabel(l.expiresAt)} {l.expiresAt.slice(11, 16)}
+                      </span>
+                      <span className="flex gap-2">
+                        {l.payUrl && (
+                          <button type="button" className={BTN} onClick={() => navigator.clipboard.writeText(l.payUrl!).then(() => setMsg("Link copiado."))}>
+                            Copiar link
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={BTN}
+                          onClick={async () => {
+                            if (!confirm("¿Anular este link? Si igual lo pagan, el cobro se registra igual.")) return;
+                            const res = await fetch(`/api/payments/links/${l.id}`, { method: "DELETE" }).then((x) => x.json());
+                            done(res.ok ? "Link anulado." : (res.error ?? "No se pudo anular."));
+                          }}
+                        >
+                          Anular
+                        </button>
+                      </span>
+                    </div>
+                  ))}
+                </section>
+              )}
+            </div>
           </div>
-        )}
-      </div>
+        </>
+      )}
+    </Page>
+  );
+}
+
+function Totals({ title, rows }: { title: string; rows: string[][] }) {
+  return (
+    <section>
+      <h3 className={`${SECTION_TITLE} mb-1`}>{title}</h3>
+      {rows.map(([k, v]) => (
+        <div key={k} className="flex justify-between gap-3 border-b border-neutral-800 py-2.5 text-[13.5px] last:border-b-0">
+          <span className="min-w-0 truncate">{k}</span>
+          <span className="tabular-nums">{v}</span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function ChargeLineView({ c, canVoid, onDone }: { c: ChargeRow; canVoid: boolean; onDone: (m: string) => void }) {
+  const voided = c.status === "voided";
+  const what = c.lines.map((l) => `${l.name}${l.quantity > 1 ? ` ×${l.quantity}` : ""}`).join(" + ");
+  const discount = c.lines.some((l) => l.listPrice !== null && l.amount !== l.listPrice * l.quantity);
+  return (
+    <div className={`flex flex-wrap items-center gap-3 py-3 text-[13.5px] ${voided ? "opacity-50" : ""}`}>
+      <span className="w-12 shrink-0 tabular-nums text-neutral-500">{c.createdAt.slice(11, 16)}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate">
+          {c.kind === "seña" && <span className="mr-1.5 text-neutral-400">Seña ·</span>}
+          {what}
+          {c.patientName && <span className="text-neutral-500"> · {c.patientName}</span>}
+        </span>
+        <span className="truncate text-[12px] text-neutral-500">
+          {[
+            METHOD_LABEL[c.method] ?? c.method,
+            c.providerName,
+            discount ? "precio ajustado" : "",
+            c.note,
+            voided ? `anulado${c.voidReason ? `: ${c.voidReason}` : ""}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </span>
+      <span className={`tabular-nums ${voided ? "line-through" : ""}`}>{ars(c.total)}</span>
+      {canVoid && !voided && (
+        <button
+          className={BTN}
+          onClick={async () => {
+            const reason = prompt("Motivo de la anulación (ej. se cargó dos veces, se devolvió la seña)");
+            if (!reason?.trim()) return;
+            const r = await send(`/api/charges/${c.id}/void`, "POST", { reason });
+            onDone(r.ok ? "Cobro anulado." : r.error ?? "No se pudo anular.");
+          }}
+        >
+          Anular
+        </button>
+      )}
     </div>
   );
 }

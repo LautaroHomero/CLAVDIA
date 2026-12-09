@@ -593,7 +593,7 @@ export function NewPatientForm({
         </p>
         <div className="flex gap-2">
           <button className={BTN_DARK} disabled={busy || !dni.trim()} onClick={checkDni}>
-            Continuar
+            Verificar DNI
           </button>
           <button className={BTN} onClick={onCancel}>
             Cancelar
@@ -611,7 +611,8 @@ export function NewPatientForm({
           Ya está en el sistema: <span className="font-medium">{found.fullName}</span>
         </p>
         <p className="text-[12px] text-muted">
-          DNI {found.dni} · {found.coverage}
+          DNI {found.dni}
+          {found.coverage ? ` · ${found.coverage}` : ""}
         </p>
         <div className="flex gap-2">
           <button className={BTN_DARK} disabled={busy} onClick={() => submit({ dni: found.dni }, true)}>
@@ -649,7 +650,7 @@ export function NewPatientForm({
       <input value={f.email} onChange={set("email")} placeholder="Email" className={FIELD} />
       <div className="flex gap-2">
         <button className={BTN_DARK} disabled={busy || !newValid} onClick={() => submit({ dni: dni.trim(), ...f }, false)}>
-          Dar de alta
+          Crear ficha
         </button>
         <button className={BTN} disabled={busy} onClick={() => setStep("dni")}>
           Volver
@@ -671,6 +672,7 @@ interface DurationStatRow {
   avgMinutes: number;
   medianMinutes: number;
   scheduledMinutes: number;
+  suggestedMinutes?: number | null;
   byReason: { reason: string; count: number; avgMinutes: number }[];
 }
 
@@ -717,6 +719,11 @@ export function DurationStatsCard() {
               : " — coincide con la realidad"}
             .
           </p>
+          {r.suggestedMinutes && (
+            <p className="text-[12.5px] font-medium text-ink">
+              Sugerencia: turnos de {r.suggestedMinutes} min (se cambia en el horario del profesional).
+            </p>
+          )}
           {r.byReason.length > 1 && (
             <p className="text-[12px] text-muted">
               {r.byReason.slice(0, 4).map((x) => `${x.reason}: ${x.avgMinutes} min`).join(" · ")}
