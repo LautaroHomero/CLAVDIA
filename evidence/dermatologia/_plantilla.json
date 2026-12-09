@@ -1,0 +1,24 @@
+{
+  "_ayuda": "Copiá este archivo como <id-de-la-fuente>.json (sin guion bajo inicial). El script `npm run evidence:ingest` ignora los que empiezan con '_' y rechaza cualquier campo que diga COMPLETAR. Cada 'recommendation' es UNA recomendación, resumida en español con palabras propias (no texto textual de la fuente: revisar licencia).",
+  "id": "COMPLETAR (slug estable, ej. aad-acne-2024)",
+  "specialty": "dermatologia",
+  "title": "COMPLETAR (título de la guía o revisión)",
+  "publisher": "COMPLETAR (AAD, NICE, Cochrane Skin, SAD...)",
+  "kind": "guia_internacional",
+  "url": "COMPLETAR",
+  "publishedOn": "AAAA-MM-DD",
+  "version": "",
+  "country": "global",
+  "licenseNote": "COMPLETAR (qué se puede reproducir y bajo qué condiciones)",
+  "reviewedBy": "COMPLETAR (nombre y matrícula del referente que avala la carga)",
+  "reviewedOn": "AAAA-MM-DD",
+  "reviewDueOn": "AAAA-MM-DD",
+  "chunks": [
+    {
+      "topic": "COMPLETAR (ej. Acné · evaluación inicial)",
+      "recommendation": "COMPLETAR",
+      "grade": "COMPLETAR (nivel o fuerza, como lo da la fuente)",
+      "locator": "COMPLETAR (sección o página)"
+    }
+  ]
+}
