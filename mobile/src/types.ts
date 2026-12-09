@@ -119,3 +119,98 @@ export interface SearchOrg {
   city: string;
   providers: SearchProvider[];
 }
+
+// --- Consulta (espejo de src/lib/domain/consultation.ts y repo.ts) ---
+
+export interface TranscriptSegment {
+  speaker: "medico" | "paciente" | "?";
+  text: string;
+  voice?: string;
+}
+
+export interface ClinicalNote {
+  motivo: string;
+  subjetivo: string;
+  antecedentes?: string;
+  examen: string;
+  diagnostico?: string;
+  plan: string;
+  considerar?: string[];
+  sugerencias?: { tipo: "diagnostico" | "pregunta" | "estudio" | "interconsulta"; texto: string; fundamento: string }[];
+}
+
+export interface RxAlert {
+  kind: "alergia" | "interaccion";
+  severity: "alta" | "moderada";
+  message: string;
+}
+
+export type Proposal =
+  | { id: string; kind: "rx"; title: string; detail: string; alerts?: RxAlert[] }
+  | { id: string; kind: "lab"; title: string; detail: string }
+  | { id: string; kind: "turno"; title: string; detail: string; slotId: string | null }
+  | { id: string; kind: "msg"; title: string; detail: string; body: string }
+  | { id: string; kind: "ficha"; title: string; detail: string }
+  | { id: string; kind: "deriv"; title: string; detail: string; summary: string };
+
+export interface ConsultationView {
+  consultation: {
+    id: string;
+    status: "draft" | "signed";
+    transcript: TranscriptSegment[];
+    durationSeconds: number;
+    note: ClinicalNote | null;
+    proposals: Proposal[];
+    executed: string[];
+  };
+  stt: "server" | "browser";
+  patient?: {
+    id: string;
+    fullName: string;
+    age: number;
+    coverage: string;
+    allergies: string[];
+    conditions: string[];
+    medications: string[];
+  };
+  appointment?: { id: string; time: string; reason: string; status: string };
+  history: {
+    visits: { date: string; who: string; shared: boolean; motivo: string; diagnostico: string; plan: string }[];
+    labs: { date: string; panel: string; summary: string; reviewed: boolean }[];
+  };
+  intake: Record<string, string | undefined> | null;
+}
+
+// --- Pacientes (vista del profesional) ---
+
+export interface PatientHit {
+  patientId: string;
+  fullName: string;
+  dni: string;
+  phone?: string;
+  email?: string;
+  coverage?: string;
+  lastVisit: string;
+}
+
+export interface PatientFicha {
+  id: string;
+  fullName: string;
+  dni: string;
+  dateOfBirth?: string;
+  phone?: string;
+  email?: string;
+  coverage?: string;
+  allergies: string[];
+  activeConditions: string[];
+  notes: string;
+  medications: { id: string; name: string; dose: string; chronic: boolean }[];
+}
+
+export interface SignedVisit {
+  id: string;
+  signedAt: string;
+  reason: string;
+  note: ClinicalNote | null;
+  executed: string[];
+}
