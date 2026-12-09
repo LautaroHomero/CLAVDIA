@@ -55,7 +55,7 @@ Usuario escribe en el chat
                               │              experimental_context: actor })
                               │       │
                               │       ├─ cada llamada al modelo            → "use step"  (reintentos, aislada)
-                              │       ├─ cada tool de dominio              → "use step"  → Postgres (Supabase)
+                              │       ├─ cada tool de dominio              → "use step"  → Postgres (Neon)
                               │       └─ requestHumanApproval / askHumanInput   (corre en contexto de workflow)
                               │              │
                               │              ├─ notifyHuman()  "use step"  ─► Slack chat.postMessage (Block Kit)
@@ -554,10 +554,10 @@ y _Mis pedidos de cambio_ en revisión.
 
 ---
 
-## 7. Modelo de datos (Postgres / Supabase)
+## 7. Modelo de datos (Postgres / Neon)
 
-La base es **Postgres** (un proyecto de [Supabase](https://supabase.com) por
-entorno — dev / test / prod), accedida de forma async con
+La base es **Postgres** en [Neon](https://neon.com) (región `aws-us-east-1`,
+un branch por entorno — dev / test / prod), accedida de forma async con
 [`postgres.js`](https://github.com/porsager/postgres) desde
 [`src/lib/db/connection.ts`](src/lib/db/connection.ts). El schema **no** corre
 en el path de request: son migraciones `.sql` versionadas en
@@ -566,7 +566,7 @@ en el path de request: son migraciones `.sql` versionadas en
 [`src/lib/db/migrate.ts`](src/lib/db/migrate.ts)). Todas las queries pasan por
 [`src/lib/db/repo.ts`](src/lib/db/repo.ts) (async de punta a punta). No hay
 seed local ni datos embebidos en el repo — cada entorno **es** un proyecto de
-Supabase real y sus datos viven ahí; el SQL editor de Supabase sirve para
+branch de Neon y sus datos viven ahí; el SQL editor de Neon sirve para
 consultar (o cargar) cualquiera de los tres directamente.
 
 | Tabla | Para qué |
@@ -601,8 +601,8 @@ Todas las tablas transaccionales (`providers`, `slots`, `appointments`,
 
 ## 8. Puesta en marcha
 
-Requisitos: **Node ≥ 20**, un proyecto de **Supabase** (gratis alcanza para
-dev/test) y una **API key de Anthropic con saldo**.
+Requisitos: **Node ≥ 20**, un proyecto de **Neon** en `aws-us-east-1` (o un
+Postgres local para dev) y una **API key de Anthropic con saldo**.
 
 ```bash
 git clone <este-repo>
@@ -613,16 +613,15 @@ npm run db:migrate                   # crea el schema en el proyecto de DATABASE
 npm run dev                          # http://localhost:3000
 ```
 
-`DATABASE_URL` / `DATABASE_URL_DIRECT` salen del proyecto de Supabase en
-Settings → Database → **Connect**: `DATABASE_URL` es el **Transaction pooler**
-(puerto 6543) y `DATABASE_URL_DIRECT` el **Session pooler** (puerto 5432, mismo
-host). **No uses "Direct connection"**: ese host es IPv6-only (sin registro A) y
-tira `CONNECT_TIMEOUT` en la mayoría de las redes hogareñas/de oficina — ver
-[`.env.example`](.env.example) para el formato exacto. Apuntar las dos variables
+`DATABASE_URL` / `DATABASE_URL_DIRECT` salen del branch de Neon en **Connect**:
+`DATABASE_URL` es la connection string **pooled** (el host termina en
+`-pooler`) y `DATABASE_URL_DIRECT` la directa (mismo host sin `-pooler`). Con la
+integración de Vercel se cargan solas por entorno. Para un Postgres local,
+`postgres://postgres@localhost:5432/klavdia` en las dos (sin TLS). Apuntar las dos variables
 a otro proyecto es todo lo que hace falta para moverse entre dev / test / prod,
 el código no sabe en qué entorno está. No hay seed local: la data (organizaciones,
-profesionales, pacientes de ejemplo) ya vive cargada en cada proyecto de Supabase
-— entrá y elegí un usuario de la tabla de arriba. Para agregar una
+profesionales, pacientes de ejemplo) vive en cada branch de Neon (se copió de Supabase con
+`scripts/copy-db.sh`) — entrá y elegí un usuario de la tabla de arriba. Para agregar una
 migración nueva: un archivo `NNNN_algo.sql` en `src/lib/db/migrations/` y
 `npm run db:migrate` en cada entorno.
 
@@ -933,7 +932,7 @@ src/
 
 | Demo | Producción |
 | --- | --- |
-| Postgres (Supabase) ya en dev/test; prod en el tier free | Upgradear el proyecto de prod antes del launch (los free se pausan por inactividad) |
+| Postgres (Neon) con dev/test en plan Launch (se apagan solos sin uso) | Prod en plan Scale: restore de 30 días y BAA HIPAA |
 | Web corriendo local (`npm run dev`) | Elegir hosting (Vercel u otro) y wirear `DATABASE_URL`/`DATABASE_URL_DIRECT` por entorno |
 | Login (email\|DNI) + PIN + cookie HMAC (`AUTH_SECRET` fuerte y cookie `Secure` en prod) | OAuth/SSO, rotación, MFA, rate-limiting por IP |
 | Recuperación de PIN por email o SMS (Resend/Twilio), confirmación/cancelación/recordatorio de turno por email; cae a consola sin credenciales | WhatsApp como canal adicional; rate-limit y captcha en `pin-reset/request` |

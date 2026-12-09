@@ -1,15 +1,15 @@
 import postgres from "postgres";
+import { sslFor } from "./ssl";
 
 /**
- * Postgres connection (Supabase). One pooled client per process, cached on
- * `globalThis` so it survives dev hot-reload.
+ * Postgres connection (Neon, región aws-us-east-1). One pooled client per
+ * process, cached on `globalThis` so it survives dev hot-reload.
  *
- * - `DATABASE_URL` is the **pooled** connection string (Supabase transaction
- *   pooler, port 6543). `prepare: false` is required for that pooler.
+ * - `DATABASE_URL` is the **pooled** connection string (host con `-pooler`,
+ *   PgBouncer en modo transacción). `prepare: false` is required for that pooler.
  * - Schema lives out-of-band: `npm run db:migrate` (see `scripts/migrate.mts`),
- *   never on the request path. There is no local seed — every environment
- *   (dev/test/prod) is a real Supabase project; its data lives there, not in
- *   this repo.
+ *   never on the request path, against `DATABASE_URL_DIRECT` (host sin `-pooler`).
+ * - Cada entorno (dev/test/prod) es un branch del mismo proyecto de Neon.
  */
 export type Sql = ReturnType<typeof postgres>;
 
@@ -21,7 +21,7 @@ export function getSql(): Sql {
   const url = process.env.DATABASE_URL;
   if (!url) {
     throw new Error(
-      "DATABASE_URL no está configurada. Copiá la connection string (pooled) de Supabase a .env.local — ver .env.example.",
+      "DATABASE_URL no está configurada. Copiá la connection string pooled de Neon (host con -pooler) a .env.local — ver .env.example.",
     );
   }
 
@@ -30,9 +30,8 @@ export function getSql(): Sql {
     max: Number(process.env.DB_POOL_MAX ?? 10),
     idle_timeout: 20,
     connection: { application_name: "clavdia" },
-    // Supabase requires TLS; the URL's own `sslmode` (if any) still wins since
-    // postgres.js reads it from the query string and overrides this default.
-    ssl: "require",
+    // Neon exige TLS; un Postgres local no. El `sslmode` de la URL (si hay) gana.
+    ssl: sslFor(url),
   });
   return globalForDb.__sql;
 }

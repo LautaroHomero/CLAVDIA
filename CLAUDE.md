@@ -46,10 +46,12 @@ haga falta.
 - **Identidad ancla en el DNI, nunca en el email**; el PIN nunca lo reparte un
   humano — la persona lo elige con "Olvidé mi PIN" (código de un solo uso). Ver
   §4.1 del README antes de tocar login/altas.
-- **Base de datos**: Postgres vía Supabase, un proyecto por entorno. Schema en
-  migraciones versionadas (`src/lib/db/migrations/*.sql`), aplicadas con
-  `npm run db:migrate`. No hay seed local — los datos de cada entorno viven en
-  su propio proyecto de Supabase.
+- **Base de datos**: Postgres en Neon (región `aws-us-east-1`, junto a Vercel
+  `iad1`: la base y las funciones tienen que estar en la misma región), un branch por entorno. Schema en migraciones versionadas
+  (`src/lib/db/migrations/*.sql`), aplicadas con `npm run db:migrate`. Las
+  migraciones tienen que correr en cualquier Postgres: nada específico de un
+  proveedor (roles de Supabase, extensiones raras) sin un guard. Para dev
+  local sirve un Postgres propio (`localhost` va sin TLS) + `npm run db:seed-demo`.
 
 ## Comandos
 
