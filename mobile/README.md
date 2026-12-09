@@ -5,7 +5,7 @@ App nativa para **pacientes** y **profesionales**. La secretaría sigue en la we
 | Rol | Pestañas |
 | --- | --- |
 | Paciente | **Inicio** (turno de hoy con demora en vivo, o el próximo) · **Turnos** (lista, cancelar, sacar turno) · **Indicaciones** · **Historial** |
-| Profesional | **Hoy** (reloj del consultorio, en atención, próximo con briefing, sala de espera) · **Agenda** (próximos días, huecos libres) |
+| Profesional | **Hoy** (reloj del consultorio, en atención, próximo con briefing, sala de espera, "Abrir consulta") · **Agenda** (próximos días, huecos libres) · **Pacientes** (buscar, ficha, historia clínica firmada) · **Consulta** (grabar, transcribir, revisar la nota y firmar) |
 
 Habla con el mismo backend Next.js que la web, con el token de sesión en `Authorization: Bearer`.
 No hay lógica de negocio en la app: reservar, cancelar y la política de reserva se resuelven en el servidor.
@@ -29,12 +29,26 @@ Decisiones para que la descarga sea chica:
 
 - **Sin librerías de UI, íconos ni navegación** (`src/ui.tsx` son ~380 líneas propias; la navegación es un
   `useState` de pestañas + `BackHandler`). Dependencias nativas: solo `secure-store`, `notifications`,
-  `device` y `safe-area-context`.
+  `device`, `safe-area-context` y, para la consulta, `audio` (`file-system` y `keep-awake` ya venían con Expo).
 - **Fechas sin `Intl`** (`src/format.ts`).
 - **Release Android:** R8 + shrink de recursos, solo ABIs `arm64-v8a` y `armeabi-v7a` (sin x86 de
   emuladores), GIF/WebP de `<Image>` desactivados (`expo-build-properties` en `app.json`).
 - **Play Store en AAB**: cada teléfono baja solo su ABI y densidad.
-- Bundle JS (Hermes bytecode): **1,7 MB** sin comprimir (`npm run bundle-size`); casi todo es React Native.
+- Bundle JS (Hermes bytecode): **1,8 MB** sin comprimir (`npm run bundle-size`); casi todo es React Native.
+
+## Consulta asistida
+
+Mismo flujo y mismos endpoints que la web (`/api/consultations`, `/audio`, `/note`, `/sign`): grabar → nota → revisar → firmar.
+Nada se ejecuta (recetas, órdenes, mensajes) hasta firmar.
+
+- `src/recorder.ts` graba AAC mono 16 kHz / 32 kbps por tramos de 25–70 s cortados en un silencio, y los sube con
+  `File.upload` (binario, sin pasar por JS). Cada archivo se borra apenas se sube: el audio no queda en el teléfono.
+- Tramos sin voz no se suben. A diferencia de la web no se pausa en los silencios (el medidor de nivel se congela
+  con el grabador en pausa); el servidor igual filtra el silencio y el minuto de Whisper cuesta ~USD 0,0005.
+- La pantalla no se apaga mientras graba (`expo-keep-awake`). Si se bloquea el teléfono o se cambia de app, la
+  grabación se pausa: no pedimos permiso de grabación en segundo plano (menos fricción en la revisión de las tiendas).
+- La consulta queda montada al cambiar de pestaña, así se puede mirar la ficha o la agenda sin cortar.
+- Sin STT configurado en el servidor, se puede escribir lo conversado a mano y redactar la nota igual.
 
 ## Avisos
 

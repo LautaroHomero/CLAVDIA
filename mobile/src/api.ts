@@ -27,10 +27,18 @@ export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn;
 }
 
+/** URL absoluta del backend (para subidas de archivos que no pasan por `api`). */
+export const apiUrl = (path: string) => BASE + path;
+
+/** Header de autenticación, para usar fuera de `api` (p. ej. subir audio). */
+export const authHeaders = (): Record<string, string> => (token ? { authorization: `Bearer ${token}` } : {});
+
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** Cuerpo de la respuesta de error (algunos endpoints mandan datos además del mensaje). */
+    readonly data?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -53,6 +61,6 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
   }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (res.status === 401 && token) onUnauthorized?.();
-  if (!res.ok) throw new ApiError(data?.error ?? "Algo salió mal. Probá de nuevo.", res.status);
+  if (!res.ok) throw new ApiError(data?.error ?? "Algo salió mal. Probá de nuevo.", res.status, data as Record<string, unknown>);
   return data;
 }

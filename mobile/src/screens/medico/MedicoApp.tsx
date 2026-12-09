@@ -1,37 +1,59 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { BackHandler, View } from "react-native";
 import { dayLong } from "../../format";
 import { useSession } from "../../session";
 import type { AgendaEntry, CalendarResponse, MedicoAgenda } from "../../types";
-import { Card, Empty, ErrorText, Loading, Pill, Row, Screen, Section, T, TabBar, TopBar, useTheme } from "../../ui";
+import { Button, Card, Empty, ErrorText, Loading, Pill, Row, Screen, Section, T, TabBar, TopBar, useTheme } from "../../ui";
 import { useFetch } from "../../use-fetch";
 import { AccountButton } from "../Account";
+import { Consulta, type ConsultaTarget } from "./Consulta";
+import { Pacientes } from "./Pacientes";
 
-type Tab = "hoy" | "agenda";
+type Tab = "hoy" | "agenda" | "pacientes" | "consulta";
 
-/** App del profesional: la jornada en vivo y la agenda de los próximos días. Solo lectura. */
+/** App del profesional: la jornada en vivo, la agenda, sus pacientes y la consulta asistida. */
 export function MedicoApp() {
   const t = useTheme();
   const [tab, setTab] = useState<Tab>("hoy");
+  const [consulta, setConsulta] = useState<ConsultaTarget | null>(null);
+  const [patient, setPatient] = useState<string | null>(null);
+
+  const openConsulta = useCallback((target: ConsultaTarget) => {
+    setConsulta(target);
+    setTab("consulta");
+  }, []);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (tab === "pacientes" && patient) return setPatient(null), true;
       if (tab !== "hoy") return setTab("hoy"), true;
       return false;
     });
     return () => sub.remove();
-  }, [tab]);
+  }, [tab, patient]);
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <TopBar right={<AccountButton />} />
-      <View style={{ flex: 1 }}>{tab === "hoy" ? <Hoy /> : <Agenda />}</View>
+      <View style={{ flex: 1 }}>
+        {tab === "hoy" && <Hoy onConsult={(appointmentId) => openConsulta({ appointmentId })} />}
+        {tab === "agenda" && <Agenda />}
+        {tab === "pacientes" && (
+          <Pacientes open={patient} onOpen={setPatient} onConsult={(patientId) => openConsulta({ patientId })} />
+        )}
+        {/* La consulta queda montada al cambiar de pestaña: si está grabando, sigue grabando. */}
+        <View style={{ flex: 1, display: tab === "consulta" ? "flex" : "none" }}>
+          <Consulta target={consulta} onTarget={setConsulta} />
+        </View>
+      </View>
       <TabBar<Tab>
         value={tab}
         onChange={setTab}
         tabs={[
           { key: "hoy", label: "Hoy" },
           { key: "agenda", label: "Agenda" },
+          { key: "pacientes", label: "Pacientes" },
+          { key: "consulta", label: "Consulta", badge: consulta !== null && tab !== "consulta" },
         ]}
       />
     </View>
@@ -44,7 +66,7 @@ const RUNNING: Record<MedicoAgenda["running"], string> = {
   adelantada: "Adelantada",
 };
 
-function Hoy() {
+function Hoy({ onConsult }: { onConsult: (appointmentId: string) => void }) {
   const { actor } = useSession();
   const { data, error, reload } = useFetch<MedicoAgenda>("/api/agenda", 20_000);
   if (!data) {
@@ -80,8 +102,8 @@ function Hoy() {
         </T>
       </Card>
 
-      {data.inAttention && <EntryCard label="En atención" e={data.inAttention} />}
-      {data.next && <EntryCard label="Próximo" e={data.next} briefing={!data.inAttention ? data.briefing : null} />}
+      {data.inAttention && <EntryCard label="En atención" e={data.inAttention} onConsult={onConsult} />}
+      {data.next && <EntryCard label="Próximo" e={data.next} briefing={!data.inAttention ? data.briefing : null} onConsult={data.inAttention ? undefined : onConsult} />}
       {!data.inAttention && !data.next && <Empty>No quedan pacientes por hoy.</Empty>}
 
       {data.upcoming.length > 0 && (
@@ -111,7 +133,17 @@ function Hoy() {
   );
 }
 
-function EntryCard({ label, e, briefing }: { label: string; e: AgendaEntry; briefing?: string | null }) {
+function EntryCard({
+  label,
+  e,
+  briefing,
+  onConsult,
+}: {
+  label: string;
+  e: AgendaEntry;
+  briefing?: string | null;
+  onConsult?: (appointmentId: string) => void;
+}) {
   return (
     <Card>
       <Row style={{ justifyContent: "space-between" }}>
@@ -132,6 +164,7 @@ function EntryCard({ label, e, briefing }: { label: string; e: AgendaEntry; brie
           {briefing}
         </T>
       )}
+      {onConsult && <Button title="Abrir consulta" onPress={() => onConsult(e.appointmentId)} style={{ marginTop: 4 }} />}
     </Card>
   );
 }

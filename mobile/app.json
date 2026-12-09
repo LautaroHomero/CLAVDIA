@@ -22,7 +22,7 @@
         "backgroundColor": "#0a0a0a"
       },
       "predictiveBackGestureEnabled": false,
-      "permissions": ["POST_NOTIFICATIONS"],
+      "permissions": ["POST_NOTIFICATIONS", "RECORD_AUDIO"],
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -31,6 +31,15 @@
     },
     "plugins": [
       "expo-secure-store",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Klavdia usa el micrófono para transcribir la consulta y armar la nota clínica. El audio no se guarda.",
+          "recordAudioAndroid": true,
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
       [
         "expo-notifications",
         {
