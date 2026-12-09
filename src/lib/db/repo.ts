@@ -1,4 +1,5 @@
 import { decryptField, encryptField } from "@/lib/crypto/field";
+import type { EvidenceCitation } from "@/lib/evidence/types";
 import { randomUUID } from "node:crypto";
 import type {
   Appointment,
@@ -2209,6 +2210,8 @@ export interface ScribeSuggestion {
   texto: string;
   /** Por qué: lo dicho en la consulta o el dato de la historia que la origina. */
   fundamento: string;
+  /** Evidencia médica que respalda la idea (fuentes curadas, verificadas en el servidor). Vacía si sale solo de lo dicho o de la ficha. */
+  evidencia?: EvidenceCitation[];
 }
 
 export interface ConsultationRow {

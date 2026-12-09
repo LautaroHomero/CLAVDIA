@@ -41,7 +41,7 @@ const nextConfig: NextConfig = {
   // The agent's behaviour lives in plain-text files the server reads at runtime
   // with `fs`. Make sure Next traces them into the serverless bundle.
   outputFileTracingIncludes: {
-    "/**": ["./src/lib/agent/instructions.md", "./src/lib/agent/roles/*.md", "./src/lib/agent/scribe.md"],
+    "/**": ["./src/lib/agent/instructions.md", "./src/lib/agent/roles/*.md", "./src/lib/agent/scribe.md", "./src/lib/agent/especialidades/*.md"],
   },
 };
 

@@ -9,6 +9,8 @@
     "lint": "eslint",
     "test": "node --import ./tests/register.mjs --experimental-test-module-mocks --test --test-reporter=spec \"tests/**/*.test.ts\"",
     "db:migrate": "tsx scripts/migrate.mts",
+    "evidence:ingest": "tsx scripts/evidence-ingest.mts",
+    "evidence:eval": "tsx scripts/evidence-eval.mts",
     "push:test": "tsx scripts/push-test.mts",
     "user:set-pin": "tsx scripts/set-pin.mts",
     "db:encrypt": "tsx scripts/encrypt-existing.mts",

@@ -740,6 +740,21 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
                       {sg.texto}
                     </span>
                     <span className="text-[12px] leading-[1.45] text-neutral-500">{sg.fundamento}</span>
+                    {sg.evidencia?.map((ev) => (
+                      <span key={ev.chunkId} className="text-[11.5px] leading-[1.45] text-neutral-500">
+                        Evidencia:{" "}
+                        {ev.url ? (
+                          <a href={ev.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                            {ev.publisher} {ev.year}
+                          </a>
+                        ) : (
+                          <>{ev.publisher} {ev.year}</>
+                        )}
+                        {ev.grade ? ` · nivel ${ev.grade}` : ""}
+                        {ev.locator ? ` · ${ev.locator}` : ""}
+                        {ev.stale ? " · revisión vencida" : ""}
+                      </span>
+                    ))}
                   </div>
                 ))}
                 <span className="text-[11.5px] text-neutral-500">Son ideas, no indicaciones. No van en la nota ni las ve el paciente.</span>
