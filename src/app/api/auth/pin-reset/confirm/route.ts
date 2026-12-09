@@ -1,3 +1,4 @@
+import { audit } from "@/lib/audit";
 import {
   activePinResetCode,
   bumpPinResetAttempts,
@@ -55,6 +56,7 @@ export async function POST(req: Request) {
 
   await updateUserPin(user.id, hashPin(newPin));
   await consumePinResetCode(active.id);
+  await audit({ action: "auth.pin_changed", userId: user.id, req });
 
   // Staff may belong to several orgs → let the normal login pick one.
   if (user.role !== "paciente") {

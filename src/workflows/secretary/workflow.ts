@@ -8,25 +8,21 @@ import {
   type UIMessageChunk,
 } from "ai";
 import { loadAgentInstructions } from "@/lib/agent/instructions";
-import {
-  DEMO_TODAY,
-  DEMO_TODAY_LABEL,
-  DEMO_TOMORROW,
-  DEMO_TOMORROW_LABEL,
-} from "@/lib/domain/clock";
+import { todayIso, todayLabel, tomorrowIso, tomorrowLabel } from "@/lib/domain/clock";
 import type { Actor } from "@/lib/domain/types";
 import { secretaryTools, TOOLS_BY_ROLE } from "./tools";
 
-const DATE_CONTEXT = `
+/** Se arma en cada conversación: la fecha no queda fija desde que arrancó el proceso. */
+const dateContext = () => `
 
 ## Fecha de referencia (IMPORTANTE)
 
-Hoy es **${DEMO_TODAY_LABEL}** (${DEMO_TODAY}). Mañana es ${DEMO_TOMORROW_LABEL} (${DEMO_TOMORROW}).
+Hoy es **${todayLabel()}** (${todayIso()}). Mañana es ${tomorrowLabel()} (${tomorrowIso()}).
 Resolvé "hoy", "mañana", "esta semana", "la semana que viene", etc. a partir de
 esta fecha, y pasá siempre las fechas a las herramientas en formato AAAA-MM-DD.
 No calcules el día de la semana por tu cuenta ni uses otra fecha como "actual".`;
 
-const MODEL = process.env.AGENT_MODEL ?? "claude-haiku-4-5-20251001";
+const MODEL = process.env.AGENT_MODEL ?? "claude-haiku-5-5";
 
 /**
  * Cost controls for the agent loop.
@@ -74,7 +70,7 @@ function withCachedTail(messages: ModelMessage[]): ModelMessage[] {
  *
  * When a tool calls `requestHumanApproval` / `askHumanInput`, the workflow
  * suspends on a hook and consumes no resources until a human answers in the web
- * UI or in Slack — even across deploys.
+ * UI — even across deploys.
  */
 export async function secretaryWorkflow(messages: UIMessage[], actor: Actor) {
   "use workflow";
@@ -106,7 +102,7 @@ export async function secretaryWorkflow(messages: UIMessage[], actor: Actor) {
     // instructions+tools cache write. It's small and uncached — cheap either
     // way — appended as its own trailing block instead.
     instructions: [
-      { role: "system", content: instructions + DATE_CONTEXT, providerOptions: CACHE_PREFIX },
+      { role: "system", content: instructions + dateContext(), providerOptions: CACHE_PREFIX },
       ...(identity ? [{ role: "system", content: identity } as const] : []),
     ],
     tools: secretaryTools,

@@ -1,57 +1,97 @@
 /**
- * The demo anchors "today" to the real date at server start and seeds the live
- * agenda relative to the current time, so it looks sensible whenever you run it.
+ * Reloj de la app. Los turnos se guardan como hora local "naive" del consultorio
+ * (`YYYY-MM-DDThh:mm:ss`, sin zona). Por eso "ahora" y "hoy" se calculan SIEMPRE en
+ * la zona del consultorio (`APP_TIMEZONE`, por defecto Buenos Aires), nunca con la
+ * hora local del servidor: en Vercel el servidor corre en UTC y todo quedaría
+ * corrido 3 h (horarios que no se ofrecen, turnos dados por ausentes antes de tiempo,
+ * "hoy" que cambia a las 21 h).
  *
- * These are module-level singletons: fixed for the lifetime of the process
- * (a `rm -rf data && npm run dev` re-seeds against the new "now").
+ * Todo se calcula en cada llamado: un proceso que cruza la medianoche no se queda
+ * con el día anterior.
  */
-const NOW = new Date();
+export const APP_TIMEZONE = process.env.APP_TIMEZONE || "America/Argentina/Buenos_Aires";
 
-const pad = (n: number) => String(n).padStart(2, "0");
-const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const iso = (d: Date) => `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
-const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const PARTS = new Intl.DateTimeFormat("en-CA", {
+  timeZone: APP_TIMEZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
 
-export const DEMO_TODAY = ymd(NOW); // YYYY-MM-DD
-export const DEMO_TOMORROW = ymd(addDays(NOW, 1));
-
-/** "MM-DD" of today — used to make a seeded patient's birthday always land today. */
-export const DEMO_MMDD = `${pad(NOW.getMonth() + 1)}-${pad(NOW.getDate())}`;
-
-const label = (d: Date) =>
-  d.toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-export const DEMO_TODAY_LABEL = label(NOW);
-export const DEMO_TOMORROW_LABEL = label(addDays(NOW, 1));
-
-/** The current time floored to the previous :00 / :30 — the initial agenda clock. */
-export function demoHalfHourFloor(): string {
-  const d = new Date(NOW);
-  d.setMinutes(d.getMinutes() < 30 ? 0 : 30, 0, 0);
-  return iso(d);
+/** Un instante real → hora local naive del consultorio, `YYYY-MM-DDThh:mm:ss`. */
+export function localIsoOf(instant: Date | number | string): string {
+  const d = instant instanceof Date ? instant : new Date(instant);
+  const p = Object.fromEntries(PARTS.formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`;
 }
 
-/** First :00 / :30 slot strictly after now + `bufferMin`. */
-export function demoNextSlot(bufferMin = 10): string {
-  const d = new Date(NOW.getTime() + bufferMin * 60000);
-  d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0);
-  return iso(d);
+/** La hora real del consultorio en este momento (segundos en 00). */
+export function realNowIso(): string {
+  return `${localIsoOf(new Date()).slice(0, 16)}:00`;
 }
 
-/** Shift a local `YYYY-MM-DDThh:mm:ss` string by N minutes, seconds zeroed. */
+/** Shift a local `YYYY-MM-DDThh:mm:ss` string by N minutes, seconds zeroed (aritmética naive, sin zona). */
 export function shiftIso(isoStr: string, minutes: number): string {
-  const d = new Date(isoStr);
-  d.setMinutes(d.getMinutes() + minutes, 0, 0);
-  return iso(d);
+  const d = new Date(`${isoStr.slice(0, 16)}:00Z`);
+  d.setUTCMinutes(d.getUTCMinutes() + minutes, 0, 0);
+  return d.toISOString().slice(0, 19);
 }
+
+const addDaysYmd = (ymd: string, n: number) => shiftIso(`${ymd}T12:00:00`, n * 1440).slice(0, 10);
+
+/** Hoy en el consultorio, `YYYY-MM-DD`. */
+export function todayIso(): string {
+  return realNowIso().slice(0, 10);
+}
+export function tomorrowIso(): string {
+  return addDaysYmd(todayIso(), 1);
+}
+/** "MM-DD" de hoy (cumpleaños). */
+export function todayMmdd(): string {
+  return todayIso().slice(5);
+}
+
+const label = (ymd: string) =>
+  new Date(`${ymd}T12:00:00Z`).toLocaleDateString("es-AR", {
+    timeZone: "UTC",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+export const todayLabel = () => label(todayIso());
+export const tomorrowLabel = () => label(tomorrowIso());
+
+/** Minutos (naive, en hora del consultorio) desde ahora hasta `startIso`; negativo si ya pasó. */
+export function minutesUntil(startIso: string): number {
+  return (Date.parse(`${startIso.slice(0, 16)}:00Z`) - Date.parse(`${realNowIso()}Z`)) / 60000;
+}
+
+/** Ahora redondeado al :00 / :30 anterior — el reloj inicial de la agenda. */
+export function demoHalfHourFloor(): string {
+  const now = realNowIso();
+  const m = Number(now.slice(14, 16));
+  return `${now.slice(0, 14)}${m < 30 ? "00" : "30"}:00`;
+}
+
+/** Primer :00 / :30 estrictamente después de ahora + `bufferMin`. */
+export function demoNextSlot(bufferMin = 10): string {
+  const t = shiftIso(realNowIso(), bufferMin);
+  const m = Number(t.slice(14, 16));
+  return m < 30 ? `${t.slice(0, 14)}30:00` : shiftIso(`${t.slice(0, 14)}00:00`, 60);
+}
+
+/** Pasada esta hora de su inicio sin que nadie lo cierre, un turno "programado" se da por ausente. */
+export const STALE_APPOINTMENT_MINUTES = 60;
 
 /**
- * La hora real del sistema **en el momento del llamado** — a diferencia de
- * `NOW`/`DEMO_TODAY`/`demoHalfHourFloor`, que quedan fijos desde que arrancó
- * el proceso. Usarla para cualquier chequeo de "¿ya pasó este horario?" en el
- * camino de reserva (`listOpenSlots`/`bookSlot` en `repo.ts`) — si no, un
- * slot generado a la mañana sigue apareciendo reservable a la tarde aunque ya
- * haya pasado, porque nada lo vuelve a evaluar mientras el server sigue arriba.
+ * ¿El horario de un turno que sigue "programado" ya pasó hace más de `graceMin`
+ * (hora REAL del consultorio)? Un turno así no se avisa ni se muestra como vigente.
  */
-export function realNowIso(): string {
-  return iso(new Date());
+export function isStaleStart(startIso: string, graceMin = STALE_APPOINTMENT_MINUTES): boolean {
+  return startIso < shiftIso(realNowIso(), -graceMin);
 }

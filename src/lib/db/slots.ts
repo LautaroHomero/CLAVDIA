@@ -1,9 +1,12 @@
 import type { ScheduleOverride, ScheduleRule, TimeWindow } from "@/lib/domain/types";
 
-/** Turno length — fijo por ahora, no configurable por profesional. */
+/** Duración del turno y descanso de un profesional que no los cambió. */
 export const DEFAULT_SLOT_MINUTES = 30;
+export const DEFAULT_BREAK_MINUTES = 0;
 /** Cuántos días hacia adelante se mantienen `slots` generados. */
-export const DEFAULT_WINDOW_DAYS = 30;
+export const DEFAULT_WINDOW_DAYS = 90;
+/** Si la ventana generada queda a menos de estos días, se vuelve a extender (ver `ensureSlotWindow`). */
+export const MIN_WINDOW_DAYS = 45;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -24,14 +27,18 @@ export function resolveDayWindows(
   return rules.filter((r) => r.weekday === weekday).map((r) => ({ startTime: r.startTime, endTime: r.endTime }));
 }
 
-/** Expande las franjas de un día en slots de `slotMinutes`, con el mismo esquema de id que antes. */
+/**
+ * Expande las franjas de un día en slots de `slotMinutes` separados por `breakMinutes`.
+ * Un turno que no termina dentro de la franja no se ofrece.
+ */
 export function desiredSlotsForDay(
   providerId: string,
   date: string,
   windows: TimeWindow[],
-  opts: { slotMinutes?: number; notBefore?: string } = {},
+  opts: { slotMinutes?: number; breakMinutes?: number; notBefore?: string } = {},
 ): { id: string; providerId: string; start: string }[] {
   const slotMinutes = opts.slotMinutes ?? DEFAULT_SLOT_MINUTES;
+  const step = slotMinutes + (opts.breakMinutes ?? DEFAULT_BREAK_MINUTES);
   const out: { id: string; providerId: string; start: string }[] = [];
   for (const w of windows) {
     const [sh, sm] = w.startTime.split(":").map(Number);
@@ -40,12 +47,12 @@ export function desiredSlotsForDay(
     end.setHours(eh, em, 0, 0);
     let d = new Date(date + "T00:00:00");
     d.setHours(sh, sm, 0, 0);
-    while (d.getTime() < end.getTime()) {
+    while (d.getTime() + slotMinutes * 60000 <= end.getTime()) {
       const start = `${date}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
       if (!opts.notBefore || start >= opts.notBefore) {
         out.push({ id: `slot_${providerId}_${date}_${pad(d.getHours())}${pad(d.getMinutes())}`, providerId, start });
       }
-      d = new Date(d.getTime() + slotMinutes * 60000);
+      d = new Date(d.getTime() + step * 60000);
     }
   }
   return out;
@@ -61,7 +68,7 @@ export function desiredSlots(
   providerId: string,
   rules: ScheduleRule[],
   overrides: ScheduleOverride[],
-  opts: { fromDate: string; notBeforeToday: string; days?: number; slotMinutes?: number },
+  opts: { fromDate: string; notBeforeToday: string; days?: number; slotMinutes?: number; breakMinutes?: number },
 ): { id: string; providerId: string; start: string }[] {
   const days = opts.days ?? DEFAULT_WINDOW_DAYS;
   const base = new Date(opts.fromDate + "T00:00:00");
@@ -73,9 +80,27 @@ export function desiredSlots(
     out.push(
       ...desiredSlotsForDay(providerId, date, windows, {
         slotMinutes: opts.slotMinutes,
+        breakMinutes: opts.breakMinutes,
         notBefore: i === 0 ? opts.notBeforeToday : undefined,
       }),
     );
+  }
+  return out;
+}
+
+/**
+ * Une las franjas de un día que se pisan o se tocan ("09–13" + "09–18" → "09–18";
+ * "09–13" + "13–18" → "09–18"). Así extender un día nunca falla por "se superponen":
+ * lo que se quiso decir es "atiende de 9 a 18". No valida formato: eso es `validateWindows`.
+ */
+export function mergeWindows(windows: TimeWindow[]): TimeWindow[] {
+  const sorted = [...windows].sort((a, b) => a.startTime.localeCompare(b.startTime) || a.endTime.localeCompare(b.endTime));
+  const out: TimeWindow[] = [];
+  for (const w of sorted) {
+    const last = out[out.length - 1];
+    if (last && w.startTime <= last.endTime) {
+      if (w.endTime > last.endTime) last.endTime = w.endTime;
+    } else out.push({ startTime: w.startTime, endTime: w.endTime });
   }
   return out;
 }
@@ -93,5 +118,33 @@ export function validateWindows(windows: TimeWindow[]): string | null {
       return `Las franjas "${sorted[i - 1].startTime}–${sorted[i - 1].endTime}" y "${sorted[i].startTime}–${sorted[i].endTime}" se superponen.`;
     }
   }
+  return null;
+}
+
+const minutesOf = (iso: string) => Date.parse(`${iso}Z`) / 60000;
+
+/** ¿Este horario pisa (o no respeta el descanso con) alguno de los turnos ya dados? */
+export function overlapsBusy(
+  start: string,
+  slotMinutes: number,
+  breakMinutes: number,
+  busy: { start: string; durationMinutes: number }[],
+): boolean {
+  const from = minutesOf(start);
+  return busy.some((b) => {
+    const at = minutesOf(b.start);
+    return from < at + b.durationMinutes + breakMinutes && at < from + slotMinutes + breakMinutes;
+  });
+}
+
+/** Cuántos slots seguidos ocupa una práctica de `minutes` (los descansos intermedios también cuentan). */
+export function slotsNeeded(minutes: number | null | undefined, slotMinutes: number, breakMinutes = 0): number {
+  return minutes && minutes > slotMinutes ? Math.ceil((minutes + breakMinutes) / (slotMinutes + breakMinutes)) : 1;
+}
+
+export function validateTiming(slotMinutes: number, breakMinutes: number): string | null {
+  const ok = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max && n % 5 === 0;
+  if (!ok(slotMinutes, 10, 240)) return "La duración del turno va de 10 a 240 minutos, de a 5.";
+  if (!ok(breakMinutes, 0, 60)) return "El descanso va de 0 a 60 minutos, de a 5.";
   return null;
 }

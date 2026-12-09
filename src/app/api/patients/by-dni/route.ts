@@ -1,5 +1,6 @@
 import { actorFromRequest } from "@/lib/auth/actor";
-import { getPatientByDni } from "@/lib/db/repo";
+import { audit } from "@/lib/audit";
+import { getPatientByDni, patientInOrg } from "@/lib/db/repo";
 import { DNI_INVALID_ERROR, dniLooksValid } from "@/lib/domain/patients";
 
 /**
@@ -19,11 +20,26 @@ export async function GET(req: Request) {
   if (!dniLooksValid(dni)) return Response.json({ error: DNI_INVALID_ERROR }, { status: 400 });
 
   const patient = await getPatientByDni(dni);
+  if (!patient) return Response.json({ ok: true, exists: false, patient: null });
+  // La ficha es global, pero los datos de alguien que todavía no es paciente de ESTE consultorio
+  // no se muestran completos: solo iniciales enmascaradas para confirmar con la persona presente.
+  const inOrg = Boolean(actor.activeOrg && (await patientInOrg(patient.id, actor.activeOrg.id)));
+  await audit({ action: "patient.lookup_dni", actor, resourceType: "patient", resourceId: patient.id, patientId: patient.id, detail: inOrg ? "en el consultorio" : "de otro consultorio", req });
+  const mask = (name: string) =>
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => `${w.slice(0, 2)}${"*".repeat(Math.max(1, w.length - 2))}`)
+      .join(" ");
   return Response.json({
     ok: true,
-    exists: Boolean(patient),
-    patient: patient
-      ? { patientId: patient.id, fullName: patient.fullName, dni: patient.dni, coverage: patient.coverage }
-      : null,
+    exists: true,
+    inOrg,
+    patient: {
+      patientId: patient.id,
+      fullName: inOrg ? patient.fullName : mask(patient.fullName),
+      dni: patient.dni,
+      coverage: inOrg ? patient.coverage : "",
+    },
   });
 }

@@ -14,6 +14,10 @@ export interface Organization {
   city: string;
   hours: string;
   phone: string;
+  /** Sender number for this org's WhatsApp notices (E.164); "" = WhatsApp off for this org. */
+  whatsappFrom: string;
+  /** Si los pacientes pueden reservar turnos por su cuenta en este consultorio. */
+  patientBooking: PatientBooking;
   /** User ids who administer this org. Default: whoever creates it; an admin can add others. */
   adminIds: string[];
 }
@@ -21,6 +25,9 @@ export interface Organization {
 export interface OrgRef {
   id: string;
   name: string;
+  /** Rol de la persona del equipo en ese consultorio (selector de consultorio). */
+  role?: StaffRole;
+  canAdmin?: boolean;
 }
 
 /** A staff user's active organization for the session. */
@@ -40,6 +47,8 @@ export interface User {
   phone: string;
   role: Role;
   patientId?: string;
+  /** Ms epoch: las sesiones emitidas antes de este momento están revocadas. */
+  sessionsValidAfter?: number;
 }
 
 /**
@@ -77,7 +86,7 @@ export interface Medication {
   chronic: boolean;
 }
 
-export type AppointmentStatus = "scheduled" | "in-progress" | "cancelled" | "completed";
+export type AppointmentStatus = "scheduled" | "in-progress" | "cancelled" | "completed" | "no-show" | "left";
 
 export interface Appointment {
   id: string;
@@ -87,10 +96,21 @@ export interface Appointment {
   start: ISODateTime;
   durationMinutes: number;
   reason: string;
+  /** Práctica elegida del catálogo (price_list_items); undefined = motivo libre / turno histórico. */
+  itemId?: string;
   status: AppointmentStatus;
   price: number; // ARS, resolved at scheduling time
   actualStart?: ISODateTime; // set when the professional starts the visit
   actualEnd?: ISODateTime;
+  /** Instantes REALES (UTC ISO) en que empezó y terminó la consulta: base de las estadísticas de duración. */
+  startedAt?: string;
+  finishedAt?: string;
+  /** Cuándo llegó al consultorio (sala de espera). Solo tiene sentido mientras el turno está "scheduled". */
+  arrivedAt?: string;
+  /** El paciente avisó desde la app que está en camino (UTC ISO). */
+  onTheWayAt?: string;
+  /** Retenido esperando la seña online hasta esta hora local; si vence sin pago se libera. */
+  paymentHoldUntil?: ISODateTime;
   createdVia: "agent" | "front-desk";
 }
 
@@ -139,9 +159,14 @@ export type WhoCanChange = "anyone" | "staff_only";
 /** What happens to a patient's manual change requested with < 24 h notice. */
 export type LateChangePolicy = "direct" | "needs_approval";
 
+/** `off`: solo el personal reserva. `open`: el paciente reserva directo. */
+export type PatientBooking = "off" | "open";
+
 export interface ProviderSettings {
   whoCanChange: WhoCanChange;
   lateChangePolicy: LateChangePolicy;
+  /** Override del profesional; `null` hereda del consultorio. Solo puede restringir. */
+  patientBooking: PatientBooking | null;
 }
 
 export type ChangeRequestKind = "cancel" | "reschedule";
@@ -168,6 +193,8 @@ export interface Slot {
   providerId: string;
   start: ISODateTime;
   durationMinutes: number;
+  /** Descanso que sigue a este horario. */
+  breakMinutes?: number;
   taken: boolean;
 }
 

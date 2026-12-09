@@ -2,7 +2,7 @@ export type RiskLevel = "bajo" | "medio" | "alto";
 
 export type HumanRequestKind = "approval" | "input";
 
-/** What the workflow is waiting on. Surfaced in the UI and in Slack. */
+/** What the workflow is waiting on. Surfaced in the UI. */
 export interface PendingHumanRequest {
   /** Hook token — equals the agent tool call id. */
   token: string;
@@ -19,15 +19,15 @@ export interface PendingHumanRequest {
   details?: string;
   riskLevel?: RiskLevel;
   patientName?: string;
+  /** Qué se aprueba (id del paciente de una receta, de la factura de un reembolso). Lo valida consumeApproval. */
+  subjectId?: string;
   /** For input requests: the concrete question. */
   question?: string;
   /** Name of the person whose chat triggered this (e.g. "Recepción (Sofía)"). */
   requestedBy?: string;
   createdAt: string;
   /** Where the notification was delivered. */
-  channels: ("slack" | "in-app")[];
-  /** Reference to the posted Slack message, so it can be updated on resolution. */
-  slack?: { channel: string; ts: string };
+  channels: "in-app"[];
 }
 
 /** Payload sent back to resume the workflow. */
@@ -42,4 +42,10 @@ export interface HumanResponse {
   respondedBy?: string;
   /** Set when the workflow resolved the request itself (timeout). */
   timedOut?: boolean;
+  /** Quién respondió desde la app (lo pone el servidor, no el modelo): se usa para validar aprobaciones. */
+  responderUserId?: string;
+  responderRole?: string;
+  responderIsAdmin?: boolean;
+  /** Cuándo una herramienta usó esta aprobación (una aprobación sirve una sola vez). */
+  usedAt?: string;
 }

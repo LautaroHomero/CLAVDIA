@@ -83,6 +83,16 @@ export async function POST(req: Request) {
     return Response.json({ ok: true, status: "rejected" });
   }
 
+  // El turno ya no está agendado (se canceló, se movió o se cerró): el pedido quedó sin objeto.
+  const appt = await getAppointment(cr.appointmentId);
+  if (!appt || appt.status !== "scheduled") {
+    await decideChangeRequest(id, { status: "rejected", decidedBy: "Sistema (el turno ya no estaba agendado)" });
+    return Response.json(
+      { ok: false, error: "Ese turno ya no está agendado; el pedido se cerró." },
+      { status: 409 },
+    );
+  }
+
   const res =
     cr.kind === "cancel"
       ? await cancelAppointment(cr.appointmentId)

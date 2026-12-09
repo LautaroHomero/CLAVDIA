@@ -2,7 +2,6 @@ import { resumeHook } from "workflow/api";
 import { getPendingRequest, listPendingRequests } from "@/lib/approvals/registry";
 import type { HumanResponse } from "@/lib/approvals/types";
 import { actorFromRequest } from "@/lib/auth/actor";
-import { isSlackEnabled } from "@/lib/slack/client";
 
 /** Pending human-in-the-loop requests, scoped to the caller's role and org. */
 export async function GET(req: Request) {
@@ -15,7 +14,6 @@ export async function GET(req: Request) {
       : await listPendingRequests(actor.activeOrg?.id);
 
   return Response.json({
-    slackEnabled: isSlackEnabled(),
     role: actor.role,
     pending,
   });
@@ -38,7 +36,16 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, error: "Falta 'token'." }, { status: 400 });
   }
 
+  // Solo el equipo del consultorio resuelve pedidos: un paciente ve el
+  // toolCallId en su propio stream y no debe poder aprobarse a sí mismo.
+  if (actor.role === "paciente") {
+    return Response.json({ ok: false, error: "Solo el equipo del consultorio responde estos pedidos." }, { status: 403 });
+  }
+
   const pending = await getPendingRequest(body.token);
+  if (pending && pending.organizationId !== actor.activeOrg?.id) {
+    return Response.json({ ok: false, error: "Ese pedido es de otro consultorio." }, { status: 403 });
+  }
   if (!pending) {
     return Response.json(
       { ok: false, error: "Esa solicitud ya no está pendiente (resuelta o expirada)." },
@@ -51,6 +58,9 @@ export async function POST(req: Request) {
     answer: pending.kind === "input" ? (body.answer ?? "") : undefined,
     note: body.note,
     respondedBy: `${actor.name} (${actor.role})`,
+    responderUserId: actor.userId,
+    responderRole: actor.role,
+    responderIsAdmin: Boolean(actor.activeOrg?.canAdmin),
   };
 
   try {

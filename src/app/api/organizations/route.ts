@@ -3,6 +3,8 @@ import {
   createOrganization,
   createProfessional,
   createUser,
+  discardNewOrganization,
+  getUserByDni,
   listOrganizations,
   organizationNameTaken,
   setOrgAdmin,
@@ -84,6 +86,14 @@ export async function POST(req: Request) {
   if (await organizationNameTaken(orgName)) {
     return Response.json({ ok: false, error: "Ya existe una organización con ese nombre." }, { status: 409 });
   }
+  // El DNI identifica a la persona: si ya tiene cuenta, el alta no puede crear otra ni
+  // "adoptar" la existente (eso emitiría una sesión con la cuenta de otra persona).
+  if (await getUserByDni(founderDni)) {
+    return Response.json(
+      { ok: false, error: "Ya hay una cuenta con ese DNI. Iniciá sesión con ella o recuperá tu PIN." },
+      { status: 409 },
+    );
+  }
   if (await userEmailTaken(founderEmail)) {
     return Response.json(
       { ok: false, error: "Ya hay una cuenta con ese email. Iniciá sesión." },
@@ -101,36 +111,55 @@ export async function POST(req: Request) {
   const { hash, salt } = hashPin(pin);
 
   let userId: string;
-  if (founderRole === "medico") {
-    const res = await createProfessional({
-      organizationId: org.id,
-      name: founderName,
-      email: founderEmail,
-      dni: founderDni,
-      phone: founderPhone,
-      specialty: body.specialty!.trim(),
-      roomLabel: body.roomLabel?.trim() || "Consultorio 1",
-      pinHash: hash,
-      pinSalt: salt,
-      canAdmin: true, // founder keeps admin rights even as a professional
-    });
-    userId = res.userId;
-  } else {
-    const user = await createUser({
-      name: founderName,
-      email: founderEmail,
-      role: "recepcion",
-      pinHash: hash,
-      pinSalt: salt,
-      dni: founderDni,
-      phone: founderPhone,
-    });
-    await addMembership({ userId: user.id, organizationId: org.id, role: "recepcion", canAdmin: true });
-    userId = user.id;
-  }
+  try {
+    if (founderRole === "medico") {
+      const res = await createProfessional({
+        organizationId: org.id,
+        name: founderName,
+        email: founderEmail,
+        dni: founderDni,
+        phone: founderPhone,
+        specialty: body.specialty!.trim(),
+        roomLabel: body.roomLabel?.trim() || "Consultorio 1",
+        pinHash: hash,
+        pinSalt: salt,
+        canAdmin: true, // founder keeps admin rights even as a professional
+      });
+      userId = res.userId;
+    } else {
+      const user = await createUser({
+        name: founderName,
+        email: founderEmail,
+        role: "recepcion",
+        pinHash: hash,
+        pinSalt: salt,
+        dni: founderDni,
+        phone: founderPhone,
+      });
+      await addMembership({ userId: user.id, organizationId: org.id, role: "recepcion", canAdmin: true });
+      userId = user.id;
+    }
 
-  // Quien crea el consultorio es su admin por defecto (ver setOrgAdmin).
-  await setOrgAdmin(org.id, userId, true);
+    // Quien crea el consultorio es su admin por defecto (ver setOrgAdmin).
+    await setOrgAdmin(org.id, userId, true);
+  } catch (err) {
+    // Si falla la cuenta del fundador, no queda un consultorio huérfano con el nombre "tomado".
+    await discardNewOrganization(org.id).catch(() => {});
+    const dup = (err as { code?: string }).code === "23505";
+    const identity = /DNI|email|cuenta/i.test((err as Error).message);
+    if (!dup && !identity) console.error("[onboarding] no se pudo crear el fundador:", err);
+    return Response.json(
+      {
+        ok: false,
+        error: dup
+          ? "Ya hay una cuenta con ese DNI o email. Iniciá sesión."
+          : identity
+            ? (err as Error).message
+            : "No se pudo crear el consultorio. Probá de nuevo.",
+      },
+      { status: dup || identity ? 409 : 500 },
+    );
+  }
 
   const claims: SessionClaims = { userId, role: founderRole, activeOrgId: org.id };
   return Response.json(

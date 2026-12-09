@@ -7,7 +7,9 @@
  */
 export function authorizedCronRequest(req: Request): boolean {
   const secret = process.env.CRON_SECRET;
-  if (!secret) return true; // no secret configured — caller should warn
+  // Sin secreto: solo en desarrollo. En producción, un endpoint de cron abierto deja a cualquiera
+  // disparar recordatorios (mails/WhatsApp) o regenerar agendas.
+  if (!secret) return process.env.NODE_ENV !== "production";
   const bearer = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
   const query = new URL(req.url).searchParams.get("secret");
   return bearer === secret || query === secret;

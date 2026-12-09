@@ -1,6 +1,6 @@
 import { actorFromRequest } from "@/lib/auth/actor";
 import { getProviderSettings, setProviderSettings } from "@/lib/db/repo";
-import type { LateChangePolicy, WhoCanChange } from "@/lib/domain/types";
+import type { LateChangePolicy, PatientBooking, WhoCanChange } from "@/lib/domain/types";
 
 const WHO: WhoCanChange[] = ["anyone", "staff_only"];
 const LATE: LateChangePolicy[] = ["direct", "needs_approval"];
@@ -20,8 +20,14 @@ export async function PATCH(req: Request) {
   const providerId = actor.role === "medico" ? actor.activeOrg?.providerId : undefined;
   if (!providerId) return Response.json({ ok: false, error: "Solo el profesional." }, { status: 403 });
 
-  const body = (await req.json()) as { whoCanChange?: string; lateChangePolicy?: string };
-  const patch: { whoCanChange?: WhoCanChange; lateChangePolicy?: LateChangePolicy } = {};
+  const body = (await req.json()) as { whoCanChange?: string; lateChangePolicy?: string; patientBooking?: string | null };
+  const patch: { whoCanChange?: WhoCanChange; lateChangePolicy?: LateChangePolicy; patientBooking?: PatientBooking | null } = {};
+  if (body.patientBooking !== undefined) {
+    if (body.patientBooking !== null && body.patientBooking !== "off" && body.patientBooking !== "open") {
+      return Response.json({ ok: false, error: "Valor inválido para patientBooking." }, { status: 400 });
+    }
+    patch.patientBooking = body.patientBooking as PatientBooking | null;
+  }
   if (body.whoCanChange !== undefined) {
     if (!WHO.includes(body.whoCanChange as WhoCanChange)) {
       return Response.json({ ok: false, error: "Valor inválido para whoCanChange." }, { status: 400 });

@@ -20,7 +20,7 @@ async function authorize(req: Request, providerId: string) {
   if (!canEditProviderSchedule(actor, provider)) {
     return {
       error: Response.json(
-        { ok: false, error: "Solo el propio profesional o secretaría/admin pueden editar este horario." },
+        { ok: false, error: "Solo el propio profesional, recepción o un administrador pueden editar este horario." },
         { status: 403 },
       ),
     };

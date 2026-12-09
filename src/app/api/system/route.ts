@@ -1,12 +1,14 @@
 import { actorFromRequest } from "@/lib/auth/actor";
-import { DEMO_TODAY } from "@/lib/domain/clock";
+import { todayIso } from "@/lib/domain/clock";
 import {
   getAppointmentsForPatient,
   getOrganization,
   getPatient,
   getProvider,
   getProviderSettings,
-  isBirthday,
+  getPatientNames,
+  getProviderNames,
+  providerSettingsMap,
   listAppointments,
   listChangeRequests,
   listProviders,
@@ -16,7 +18,7 @@ import { changeRequestView, manageFlags } from "@/lib/domain/appointment-view";
 function dayLabel(date: string): string {
   const d = new Date(`${date}T12:00:00`);
   const s = d.toLocaleDateString("es-AR", { weekday: "long", day: "2-digit", month: "2-digit" });
-  return date === DEMO_TODAY ? `Hoy · ${s}` : s;
+  return date === todayIso() ? `Hoy · ${s}` : s;
 }
 
 function groupByDate<T>(rows: { date: string; item: T }[]): { date: string; label: string; items: T[] }[] {
@@ -44,9 +46,14 @@ export async function GET(req: Request) {
 
     const orgIds = actor.orgs.map((o) => o.id);
     const multiOrg = actor.orgs.length > 1;
-    const appts = (await getAppointmentsForPatient(actor.patientId, orgIds)).filter(
-      (a) => a.start.slice(0, 10) >= DEMO_TODAY && a.status !== "cancelled",
-    );
+    const mine = (await getAppointmentsForPatient(actor.patientId, orgIds)).filter((a) => a.status !== "cancelled");
+    // Próximos (todos) + los últimos 5 ya cerrados (atendidos o ausentes), para la sección «Anteriores» de la pestaña Turnos.
+    const upcoming = mine.filter((a) => a.start.slice(0, 10) >= todayIso());
+    const past = mine
+      .filter((a) => a.start.slice(0, 10) < todayIso() && (a.status === "completed" || a.status === "no-show"))
+      .sort((x, y) => y.start.localeCompare(x.start))
+      .slice(0, 5);
+    const appts = [...past, ...upcoming];
     const rows = await Promise.all(
       appts.map(async (a) => {
         const prov = await getProvider(a.providerId);
@@ -69,9 +76,12 @@ export async function GET(req: Request) {
       }),
     );
 
-    const changeRequests = await Promise.all(
-      (await listChangeRequests({ patientId: actor.patientId, status: "pending" })).map(changeRequestView),
-    );
+    // Un pedido sobre un turno que ya no está agendado no se muestra (quedó sin objeto).
+    const changeRequests = (
+      await Promise.all(
+        (await listChangeRequests({ patientId: actor.patientId, status: "pending" })).map(changeRequestView),
+      )
+    ).filter((r) => r.appointmentStatus === "scheduled");
 
     return Response.json({
       role: "paciente",
@@ -95,25 +105,39 @@ export async function GET(req: Request) {
 
   // staff (medico / recepcion) — scoped to the active organization
   const orgId = actor.activeOrg?.id;
-  const org = orgId ? await getOrganization(orgId) : undefined;
-  const providers = orgId ? await listProviders(orgId) : [];
-  const staffAppts = (orgId ? await listAppointments(orgId) : []).filter(
-    (a) => a.start.slice(0, 10) >= DEMO_TODAY,
-  );
+  const myProviderId = actor.role === "medico" ? actor.activeOrg?.providerId : undefined;
+  // Las cinco lecturas independientes salen juntas (un solo viaje a la base de ancho, no cinco seguidos).
+  const [org, providers, allAppts, changeRequestsRaw, mySettings] = await Promise.all([
+    orgId ? getOrganization(orgId) : undefined,
+    orgId ? listProviders(orgId) : [],
+    // El médico ve su agenda (igual que en Calendario), no la de sus colegas.
+    orgId ? listAppointments(orgId, myProviderId ? { providerId: myProviderId } : {}) : [],
+    myProviderId
+      ? listChangeRequests({ providerId: myProviderId, status: "pending" })
+      : orgId
+        ? listChangeRequests({ organizationId: orgId, status: "pending" })
+        : [],
+    myProviderId ? getProviderSettings(myProviderId) : null,
+  ]);
+  const staffAppts = allAppts.filter((a) => a.start.slice(0, 10) >= todayIso());
+  // Todo en bloque: una consulta por tipo de dato en vez de varias por turno.
+  const [patients, providerNames, settings] = await Promise.all([
+    getPatientNames(staffAppts.map((a) => a.patientId)),
+    getProviderNames(staffAppts.map((a) => a.providerId)),
+    providerSettingsMap(staffAppts.map((a) => a.providerId)),
+  ]);
   const rows = await Promise.all(
     staffAppts.map(async (a) => {
-      const [patient, provider, birthday, manage] = await Promise.all([
-        getPatient(a.patientId),
-        getProvider(a.providerId),
-        isBirthday(a.patientId, a.start.slice(0, 10)),
-        manageFlags(actor, a),
-      ]);
+      const patient = patients.get(a.patientId);
+      const provider = providerNames.get(a.providerId);
+      const birthday = Boolean(patient && patient.dateOfBirth.slice(5) === a.start.slice(5, 10));
+      const manage = await manageFlags(actor, a, settings.get(a.providerId));
       return {
         date: a.start.slice(0, 10),
         item: {
           time: a.start.slice(11, 16),
           who: patient?.fullName ?? a.patientId,
-          provider: provider?.name ?? a.providerId,
+          provider: provider ?? a.providerId,
           reason: a.reason,
           status: a.status,
           birthday,
@@ -127,13 +151,9 @@ export async function GET(req: Request) {
     }),
   );
 
-  const changeRequestsRaw =
-    actor.role === "medico" && actor.activeOrg?.providerId
-      ? await listChangeRequests({ providerId: actor.activeOrg.providerId, status: "pending" })
-      : orgId
-        ? await listChangeRequests({ organizationId: orgId, status: "pending" })
-        : [];
-  const changeRequests = await Promise.all(changeRequestsRaw.map(changeRequestView));
+  const changeRequests = (await Promise.all(changeRequestsRaw.map(changeRequestView))).filter(
+    (r) => r.appointmentStatus === "scheduled",
+  );
 
   return Response.json({
     role: "staff",
@@ -156,10 +176,7 @@ export async function GET(req: Request) {
       active: p.active,
     })),
     calendar: { title: org ? `Agenda · ${org.name}` : "Agenda", days: groupByDate(rows) },
-    providerSettings:
-      actor.role === "medico" && actor.activeOrg?.providerId
-        ? await getProviderSettings(actor.activeOrg.providerId)
-        : null,
+    providerSettings: mySettings,
     changeRequests,
   });
 }

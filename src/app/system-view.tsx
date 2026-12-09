@@ -2,15 +2,20 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Actor, ProviderSettings } from "@/lib/domain/types";
-import { SPECIALTIES } from "@/lib/domain/specialties";
 import { MonthCalendar } from "./system-calendar";
 import { PatientsPanel } from "./system-patients";
 import { ProviderScheduleCard } from "./schedule-editor";
+import { ChangeRequestsCard, type ChangeReq } from "./change-requests";
+import { PerfilView } from "./perfil-view";
+import { ConsultorioView } from "./consultorio-view";
+import { EquipoView } from "./equipo-view";
+import { BTN_PRIMARY } from "./ui";
 import {
-  BTN,
   BTN_DARK,
   CalRow,
+  localToday,
   CARD,
+  DurationStatsCard,
   type CalRowItem,
   FIELD,
   fmtDateTime,
@@ -19,25 +24,13 @@ import {
   SlotPicker,
 } from "./system-shared";
 
-type StaffView = "calendario" | "lista" | "pacientes" | "profesionales" ;
+type StaffView = "calendario" | "lista" | "pacientes";
 const STAFF_VIEW_KEY = "clavdia_sistema_view";
 
 interface CalItem extends CalRowItem {
   startIso: string;
 }
 type CalData = { title: string; days: { date: string; label: string; items: CalItem[] }[] };
-
-interface ChangeReq {
-  id: string;
-  kind: "cancel" | "reschedule";
-  patientName: string;
-  providerName: string;
-  reason?: string;
-  requestedBy: string;
-  createdAt: string;
-  currentStart: string | null;
-  appointmentStatus: string | null;
-}
 
 type SystemData =
   | {
@@ -77,10 +70,30 @@ type SystemData =
 
 // ---------------------------------------------------------------------------
 
-export function SystemView({ actor }: { actor: Actor }) {
+export type SystemSection = "agenda" | "pacientes" | "equipo" | "consultorio" | "perfil";
+
+export function SystemView({
+  actor,
+  section = "agenda",
+  onReserve,
+  patientId,
+  onNewConsulta,
+  onOpenPrecios,
+  onLogout,
+}: {
+  actor: Actor;
+  section?: SystemSection;
+  onNewConsulta?: (patientId: string) => void;
+  /** Staff: ficha que Pacientes abre de entrada. */
+  patientId?: string | null;
+  /** Paciente: abre el flujo de reserva (pestaña Turnos) en lugar del formulario de turno. */
+  onReserve?: () => void;
+  onOpenPrecios?: () => void;
+  onLogout?: () => void;
+}) {
   const [data, setData] = useState<SystemData | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
-  const [staffView, setStaffView] = useState<StaffView>("calendario");
+  const [agendaMode, setAgendaMode] = useState<"calendario" | "lista">("calendario");
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reloadRef = useRef<() => void>(() => {});
 
@@ -88,7 +101,7 @@ export function SystemView({ actor }: { actor: Actor }) {
     const restore = () => {
       try {
         const v = localStorage.getItem(STAFF_VIEW_KEY);
-        if (v === "calendario" || v === "lista" || v === "pacientes" || v === "profesionales") setStaffView(v);
+        if (v === "calendario" || v === "lista") setAgendaMode(v);
       } catch {
         /* ignore */
       }
@@ -96,8 +109,8 @@ export function SystemView({ actor }: { actor: Actor }) {
     restore();
   }, []);
 
-  function changeStaffView(v: StaffView) {
-    setStaffView(v);
+  function changeAgendaMode(v: "calendario" | "lista") {
+    setAgendaMode(v);
     try {
       localStorage.setItem(STAFF_VIEW_KEY, v);
     } catch {
@@ -117,10 +130,18 @@ export function SystemView({ actor }: { actor: Actor }) {
     };
     reloadRef.current = load;
     load();
-    const id = setInterval(load, 5000);
+    // Sin consultar con la pestaña oculta; al volver se refresca enseguida.
+    const id = setInterval(() => {
+      if (!document.hidden) load();
+    }, 5000);
+    const onVisible = () => {
+      if (!document.hidden) load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       alive = false;
       clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [actor.activeOrg?.id]);
 
@@ -140,73 +161,138 @@ export function SystemView({ actor }: { actor: Actor }) {
     [notify, load],
   );
 
-  const isStaff = data?.role === "staff";
-  const wide = actor.role !== "paciente";
+  const isStaff = actor.role !== "paciente";
+  // La agenda en calendario trae su propio panel lateral (resumen del día, nuevo turno, detalle).
+  const sidePanel = section === "agenda" && agendaMode === "lista";
+  const staffView: StaffView = section === "pacientes" ? "pacientes" : agendaMode;
+
+  // Paciente: su calendario + ficha, dentro de la columna móvil.
+  if (!isStaff) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto md:flex-row">
+        <section className="flex shrink-0 flex-col md:min-h-0 md:flex-1 md:shrink md:overflow-hidden">
+          <header className="flex flex-wrap items-center justify-between gap-3 px-1 pb-3 pt-2">
+            <div className="min-w-0">
+              <h2 className="font-display text-[24px] font-medium leading-tight tracking-[-.01em]">{onReserve ? "Turnos" : (data?.calendar.title ?? "Mis turnos")}</h2>
+              {onReserve && <p className="mt-1 text-[13.5px] text-neutral-400">Tus turnos y un lugar para pedir uno nuevo.</p>}
+            </div>
+            {onReserve ? (
+              <button className={`${BTN_PRIMARY} h-11 w-full md:w-auto`} onClick={onReserve}>
+                Reservar un turno nuevo <span aria-hidden>→</span>
+              </button>
+            ) : (
+              data && <NewAppointmentButton data={data} onDone={done} />
+            )}
+          </header>
+          {flash && <p className="border-b border-neutral-800 bg-bg px-5 py-2 text-[12px] text-neutral-300">{flash}</p>}
+          <div className="px-1 py-2 md:flex-1 md:overflow-y-auto">
+            {!data ? (
+              <p className="text-[13px] text-muted">Cargando…</p>
+            ) : (
+              <PatientTurnosList data={data.calendar} onDone={done} />
+            )}
+          </div>
+        </section>
+        {data?.role === "paciente" && data.changeRequests.length > 0 && (
+          <div className="flex w-full flex-col gap-4 md:w-80">
+            <PatientChangeRequests items={data.changeRequests} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Mi perfil, Consultorio y Equipo son pantallas propias, con los datos de acá.
+  if (section === "perfil" || section === "consultorio" || section === "equipo") {
+    if (data?.role !== "staff") return <p className="p-10 text-[13px] text-muted">Cargando…</p>;
+    if (section === "perfil") {
+      return (
+        <PerfilView
+          actor={actor}
+          providerSettings={data.providerSettings}
+          changeRequests={data.changeRequests}
+          flash={flash}
+          onDone={done}
+          onLogout={onLogout ?? (() => {})}
+        />
+      );
+    }
+    if (section === "consultorio") {
+      return (
+        <ConsultorioView
+          actor={actor}
+          providers={data.providers}
+          changeRequests={data.changeRequests}
+          flash={flash}
+          onDone={done}
+          onOpenPrecios={onOpenPrecios ?? (() => {})}
+        />
+      );
+    }
+    return data.me.canAdmin ? <EquipoView me={data.me} providers={data.providers} flash={flash} onDone={done} /> : null;
+  }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 md:min-h-0 md:flex-row">
-      <section className="flex min-h-[55vh] flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-surface shadow-card md:min-h-0">
-        <header className="relative flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
-          {isStaff && data ? (
-            <div className="flex rounded-pill border border-hairline p-0.5 text-[12px] font-semibold">
-              {([
-                "calendario",
-                "lista",
-                "pacientes",
-                ...(data.role === "staff" && data.me.canAdmin ? (["profesionales"] as const) : []),
-              ] as StaffView[]).map((v) => (
+    <div
+      className={`grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] ${sidePanel ? "lg:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
+    >
+      <main className="flex min-h-0 min-w-0 flex-col">
+        <header className="flex shrink-0 flex-wrap items-end gap-3.5 px-7 pb-2 pt-7 sm:px-10">
+          <div className="flex min-w-0 flex-col">
+            <h2 className="font-display text-[26px] font-medium leading-tight tracking-[-.01em]">
+              {section === "pacientes" ? "Pacientes" : "Agenda"}
+            </h2>
+            {/* Pacientes muestra su propio subtítulo, con el total. */}
+            {section !== "pacientes" && <span className="mt-1.5 truncate text-[14px] text-neutral-400">{actor.activeOrg?.name}</span>}
+          </div>
+          <span className="flex-1" />
+          {section === "agenda" && (
+            <div className="flex rounded-md border border-neutral-800 p-0.5 text-[12.5px]">
+              {(["calendario", "lista"] as const).map((v) => (
                 <button
                   key={v}
-                  onClick={() => changeStaffView(v)}
-                  className={`rounded-pill px-3 py-1 capitalize transition-colors ${
-                    staffView === v ? "bg-ink text-white" : "text-muted hover:text-ink"
+                  onClick={() => changeAgendaMode(v)}
+                  className={`touch-lg rounded-[6px] px-3 py-[5px] capitalize transition-colors ${
+                    agendaMode === v ? "bg-accent-900 text-accent-200" : "text-neutral-400 hover:text-fg"
                   }`}
                 >
                   {v}
                 </button>
               ))}
             </div>
-          ) : (
-            <h2 className="text-[15px] font-semibold tracking-tight text-ink">
-              {data?.calendar.title ?? "Calendario"}
-            </h2>
           )}
-          {data && (!isStaff || staffView === "lista") && (
-            <NewAppointmentButton data={data} onDone={done} />
-          )}
+          {data && section === "agenda" && agendaMode === "lista" && <NewAppointmentButton data={data} onDone={done} />}
         </header>
 
         {flash && (
-          <p className="border-b border-hairline bg-canvas px-5 py-2 text-[12px] text-ink/80">{flash}</p>
+          <p className="animate-cl-in border-b border-neutral-800 bg-surface px-7 py-2 text-[12.5px] text-neutral-300">
+            {flash}
+          </p>
         )}
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6 sm:px-10">
           {!data ? (
             <p className="text-[13px] text-muted">Cargando…</p>
           ) : data.role === "staff" && staffView === "calendario" ? (
             <MonthCalendar role={data.me.role} onDone={done} />
           ) : data.role === "staff" && staffView === "pacientes" ? (
-            <PatientsPanel onDone={done} />
-          ) : data.role === "staff" && staffView === "profesionales" && data.me.canAdmin ? (
-            <ProfesionalesPanel data={data} onDone={done} />
+            <PatientsPanel
+              onDone={done}
+              canSeeNotes={data.me.role === "medico"}
+              initialPatientId={patientId}
+              onNewConsulta={data.me.role === "medico" ? onNewConsulta : undefined}
+            />
           ) : (
-            <ListCalendar data={data.calendar} showProvider={data.role === "staff"} onDone={done} />
+            <ListCalendar data={data.calendar} showProvider onDone={done} />
           )}
         </div>
-        <footer className="border-t border-hairline px-5 py-2 text-center text-[11px] text-muted/70">
-          CLAVDIA · Клавдия
-        </footer>
-      </section>
+      </main>
 
-      <div className={`flex w-full flex-col gap-4 overflow-y-auto md:min-h-0 ${wide ? "md:w-96" : "md:w-80"}`}>
-        {data?.role === "staff" && <StaffSidePanel data={data} onDone={done} />}
-        {data?.role === "paciente" && (
-          <>
-            <PatientProfile p={data.profile} />
-            {data.changeRequests.length > 0 && <PatientChangeRequests items={data.changeRequests} />}
-          </>
-        )}
-      </div>
+      {sidePanel && (
+        <aside className="hidden min-h-0 flex-col gap-4 overflow-y-auto border-l border-neutral-800 px-[18px] py-5 lg:flex">
+          {data?.role === "staff" && <StaffSidePanel data={data} onDone={done} />}
+        </aside>
+      )}
     </div>
   );
 }
@@ -229,7 +315,7 @@ function ListCalendar({
     <div className="space-y-5">
       {data.days.map((d) => (
         <div key={d.date} className="space-y-2">
-          <p className="text-[12px] font-semibold uppercase tracking-wide capitalize text-muted">{d.label}</p>
+          <p className="text-[12px] font-medium uppercase tracking-wide capitalize text-muted">{d.label}</p>
           <div className="space-y-1.5">
             {d.items.map((it) => (
               <CalRow key={it.appointmentId} it={it} showProvider={showProvider} onDone={onDone} />
@@ -241,6 +327,38 @@ function ListCalendar({
   );
 }
 
+
+/** Turnos del paciente: «Próximos» y «Anteriores», en tarjetas (diseño de la pestaña Turnos). */
+function PatientTurnosList({ data, onDone }: { data: Extract<SystemData, { role: "paciente" }>["calendar"]; onDone: (msg: string) => void }) {
+  const today = localToday();
+  const closed = new Set(["completed", "cancelled", "no-show"]);
+  const label = (date: string) => {
+    if (date === today) return "Hoy";
+    const d = new Date(`${date}T12:00:00`);
+    const wd = d.toLocaleDateString("es-AR", { weekday: "short" }).replace(".", "");
+    const mo = d.toLocaleDateString("es-AR", { month: "short" }).replace(".", "");
+    return `${wd.charAt(0).toUpperCase()}${wd.slice(1)} ${d.getDate()} ${mo}`;
+  };
+  const all = data.days.flatMap((d) => d.items.map((it) => ({ it, dayLabel: label(d.date), date: d.date })));
+  const next = all.filter((x) => !closed.has(x.it.status));
+  const prev = all.filter((x) => closed.has(x.it.status)).reverse();
+  if (all.length === 0) return <p className="text-[13px] text-muted">No hay turnos agendados.</p>;
+  const group = (title: string, items: typeof all) =>
+    items.length > 0 && (
+      <section className="flex flex-col gap-2.5">
+        <p className="text-[11px] uppercase tracking-[.08em] text-neutral-500">{title}</p>
+        {items.map((x) => (
+          <CalRow key={x.it.appointmentId} it={x.it} showProvider onDone={onDone} card={{ dayLabel: x.dayLabel }} />
+        ))}
+      </section>
+    );
+  return (
+    <div className="flex flex-col gap-4">
+      {group("Próximos", next)}
+      {group("Anteriores", prev)}
+    </div>
+  );
+}
 
 function NewAppointmentButton({ data, onDone }: { data: SystemData; onDone: (msg: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -313,7 +431,7 @@ function BookingForm({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <p className="text-[13px] font-semibold text-ink">Nuevo turno</p>
+        <p className="text-[13px] font-medium text-ink">Nuevo turno</p>
         <button className="text-[12px] text-muted hover:text-ink" onClick={onClose}>
           cerrar
         </button>
@@ -351,7 +469,7 @@ function BookingForm({
         </p>
       )}
 
-      {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
+      {error && <p className="text-[12px] text-neutral-200">{error}</p>}
     </div>
   );
 }
@@ -367,557 +485,14 @@ function StaffSidePanel({
   data: Extract<SystemData, { role: "staff" }>;
   onDone: (msg: string) => void;
 }) {
-  const roleLabel = data.me.role === "medico" ? data.me.specialty ?? "Médico/a" : "Recepción";
-
   return (
     <>
-      <aside className={CARD}>
-        <h3 className="text-[14px] font-semibold tracking-tight text-ink">Mi perfil</h3>
-        <div className="space-y-0.5 text-[13px]">
-          <p className="font-medium text-ink">{data.me.name}</p>
-          <p className="text-muted">{roleLabel}</p>
-        </div>
-      </aside>
-
+      <ChangeRequestsCard items={data.changeRequests} onDone={onDone} />
       {data.me.role === "medico" && data.me.providerId && (
         <ProviderScheduleCard providerId={data.me.providerId} canEdit onDone={onDone} />
       )}
-
-      {data.me.role === "medico" && data.providerSettings && (
-        <ChangePolicyCard settings={data.providerSettings} onDone={onDone} />
-      )}
-
-      {data.changeRequests.length > 0 && <ChangeRequestsCard items={data.changeRequests} onDone={onDone} />}
-
-      {data.organization && (
-        <aside className={CARD}>
-          <h3 className="text-[14px] font-semibold tracking-tight text-ink">Consultorio</h3>
-          <div className="space-y-1 text-[13px]">
-            <p className="font-medium text-ink">{data.organization.name}</p>
-            <InfoRow
-              label="Dirección"
-              value={[data.organization.address, data.organization.city].filter(Boolean).join(", ")}
-            />
-            <InfoRow label="Horarios" value={data.organization.hours} />
-            <InfoRow label="Teléfono" value={data.organization.phone} />
-          </div>
-        </aside>
-      )}
+      <DurationStatsCard />
     </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Profesionales tab (admin / secretaría only)
-// ---------------------------------------------------------------------------
-
-function ProfesionalesPanel({
-  data,
-  onDone,
-}: {
-  data: Extract<SystemData, { role: "staff" }>;
-  onDone: (msg: string) => void;
-}) {
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-[14px] font-semibold tracking-tight text-ink">
-          Profesionales <span className="text-[11px] font-normal text-muted">({data.providers.length})</span>
-        </h3>
-      </div>
-
-      {data.providers.length === 0 ? (
-        <p className="text-[13px] text-muted">
-          Todavía no hay profesionales. Agregá el primero acá abajo o desde el chat.
-        </p>
-      ) : (
-        <div className="grid gap-2 sm:grid-cols-2">
-          {data.providers.map((p) => (
-            <ProviderRow key={p.id} provider={p} canEditSchedule={data.me.canAdmin} onDone={onDone} />
-          ))}
-        </div>
-      )}
-
-      <AdminsPanel me={data.me} onDone={onDone} />
-
-      <div className="max-w-md">
-        <AddProfessional onDone={onDone} />
-      </div>
-
-      {data.providers.length === 0 && <OnboardingChecklist />}
-    </div>
-  );
-}
-
-type OrgMember = {
-  userId: string;
-  name: string;
-  email: string;
-  role: "medico" | "recepcion";
-  specialty?: string;
-  isAdmin: boolean;
-};
-
-/** Quién administra el consultorio — designar / quitar admins entre el equipo. */
-function AdminsPanel({
-  me,
-  onDone,
-}: {
-  me: { userId: string; canAdmin: boolean };
-  onDone: (msg: string) => void;
-}) {
-  const [members, setMembers] = useState<OrgMember[] | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/organizations/members")
-      .then((r) => r.json())
-      .then((d) => {
-        if (!cancelled && d.ok) setMembers(d.members);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  async function toggle(member: OrgMember) {
-    const next = !member.isAdmin;
-    if (!next && member.userId === me.userId && !window.confirm("¿Quitarte a vos mismo/a como administrador/a?")) {
-      return;
-    }
-    setBusyId(member.userId);
-    setError("");
-    try {
-      const r = await fetch("/api/organizations/members", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ userId: member.userId, isAdmin: next }),
-      });
-      const d = await r.json();
-      if (!r.ok || !d.ok) {
-        setError(d.error ?? "No se pudo actualizar.");
-        return;
-      }
-      setMembers((prev) => prev?.map((m) => (m.userId === member.userId ? { ...m, isAdmin: next } : m)) ?? prev);
-      onDone(d.message ?? "Listo.");
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  if (!members) return null;
-
-  return (
-    <div className="space-y-2">
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">Administradores</h3>
-      <p className="text-[12px] text-muted">
-        Pueden dar de alta/baja al equipo y designar otros administradores.
-      </p>
-      <div className="divide-y divide-hairline rounded-lg border border-hairline">
-        {members.map((m) => (
-          <div key={m.userId} className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-            <div>
-              <p className="text-[13px] font-medium text-ink">
-                {m.name}
-                {m.userId === me.userId && <span className="ml-1.5 text-[11px] font-normal text-muted">(vos)</span>}
-              </p>
-              <p className="text-[12px] text-muted">{m.role === "medico" ? m.specialty ?? "Médico/a" : "Recepción"}</p>
-            </div>
-            <button
-              className="shrink-0 text-[11px] font-medium text-muted hover:text-ink disabled:opacity-50"
-              disabled={busyId === m.userId}
-              onClick={() => toggle(m)}
-            >
-              {m.isAdmin ? "Quitar admin" : "Hacer admin"}
-            </button>
-          </div>
-        ))}
-      </div>
-      {error && <p className="text-[11px] text-[#c0392b]">{error}</p>}
-    </div>
-  );
-}
-
-/** One team member row, with dar de baja / reactivar. */
-function ProviderRow({
-  provider,
-  canEditSchedule,
-  onDone,
-}: {
-  provider: { id: string; name: string; specialty: string; roomLabel: string; active: boolean };
-  canEditSchedule: boolean;
-  onDone: (msg: string) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [showSchedule, setShowSchedule] = useState(false);
-
-  async function toggle() {
-    const next = !provider.active;
-    if (!next && !window.confirm(`¿Dar de baja a ${provider.name}? Deja de recibir turnos nuevos; su historial no se toca.`)) {
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const r = await fetch(`/api/professionals/${provider.id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ active: next }),
-      });
-      const d = await r.json();
-      if (!r.ok || !d.ok) {
-        setError(d.error ?? "No se pudo actualizar.");
-        return;
-      }
-      onDone(d.message ?? "Listo.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className={`rounded-lg border px-3.5 py-3 ${provider.active ? "border-hairline" : "border-hairline bg-canvas opacity-70"}`}>
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <p className="text-[13px] font-medium text-ink">
-            {provider.name}
-            {!provider.active && <span className="ml-1.5 text-[11px] font-normal text-muted">(de baja)</span>}
-          </p>
-          <p className="text-[12px] text-muted">
-            {provider.specialty} · {provider.roomLabel}
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          <button
-            className="text-[11px] font-medium text-muted hover:text-ink"
-            onClick={() => setShowSchedule((v) => !v)}
-          >
-            {showSchedule ? "Ocultar horario" : "Horario"}
-          </button>
-          <button
-            className="text-[11px] font-medium text-muted hover:text-ink disabled:opacity-50"
-            disabled={busy}
-            onClick={toggle}
-          >
-            {provider.active ? "Dar de baja" : "Reactivar"}
-          </button>
-        </div>
-      </div>
-      {error && <p className="mt-1 text-[11px] text-[#c0392b]">{error}</p>}
-      {showSchedule && (
-        <div className="mt-2">
-          <ProviderScheduleCard providerId={provider.id} canEdit={canEditSchedule} onDone={onDone} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-const OTHER = "__other__";
-
-/** Secretaría / founder: add a team member (secretaría or professional) to the active org. */
-function AddProfessional({ onDone }: { onDone: (msg: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [role, setRole] = useState<"medico" | "recepcion">("medico");
-  const [f, setF] = useState({ dni: "", name: "", email: "", phone: "", specialty: "", specialtyOther: "", roomLabel: "" });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
-    setF({ ...f, [k]: e.target.value });
-
-  const specialty = f.specialty === OTHER ? f.specialtyOther.trim() : f.specialty;
-  // DNI alone is enough for someone already in the system; the server asks for
-  // the rest only when the person is new.
-  const ready = f.dni.replace(/\D/g, "").length >= 7;
-
-  function reset() {
-    setF({ dni: "", name: "", email: "", phone: "", specialty: "", specialtyOther: "", roomLabel: "" });
-    setRole("medico");
-  }
-
-  async function submit() {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await fetch("/api/professionals", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          role,
-          dni: f.dni.trim(),
-          name: f.name.trim() || undefined,
-          email: f.email.trim() || undefined,
-          phone: f.phone.trim() || undefined,
-          specialty: role === "medico" ? specialty || undefined : undefined,
-          roomLabel: role === "medico" ? f.roomLabel.trim() || undefined : undefined,
-        }),
-      });
-      const d = await r.json();
-      if (!r.ok || !d.ok) {
-        setError(d.error ?? "No se pudo dar de alta.");
-        return;
-      }
-      reset();
-      setOpen(false);
-      onDone(d.message ?? "Alta realizada.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (!open) {
-    return (
-      <button className={BTN} onClick={() => setOpen(true)}>
-        + Agregar al equipo
-      </button>
-    );
-  }
-
-  return (
-    <div className="space-y-2 rounded-lg border border-hairline p-3">
-      <div className="flex items-center justify-between">
-        <p className="text-[13px] font-semibold text-ink">Nueva persona</p>
-        <button className="text-[12px] text-muted hover:text-ink" onClick={() => setOpen(false)}>
-          cerrar
-        </button>
-      </div>
-
-      <div className="flex rounded-md border border-hairline p-0.5 text-[12px] font-semibold">
-        {(
-          [
-            ["medico", "Profesional"],
-            ["recepcion", "Secretaría"],
-          ] as const
-        ).map(([v, label]) => (
-          <button
-            key={v}
-            onClick={() => setRole(v)}
-            className={`flex-1 rounded-[5px] px-2 py-1 transition-colors ${
-              role === v ? "bg-ink text-white" : "text-muted hover:text-ink"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <input value={f.dni} onChange={set("dni")} placeholder="DNI" className={FIELD} />
-      <p className="text-[11px] text-muted">
-        Si ya está en el sistema, con el DNI alcanza. Si es nuevo/a, completá también:
-      </p>
-      <input
-        value={f.name}
-        onChange={set("name")}
-        placeholder={role === "medico" ? "Nombre con título (Dra. Laura Gómez)" : "Nombre y apellido"}
-        className={FIELD}
-      />
-      <input type="email" value={f.email} onChange={set("email")} placeholder="Email para ingresar / recuperar PIN" className={FIELD} />
-      <input value={f.phone} onChange={set("phone")} placeholder="Teléfono" className={FIELD} />
-
-      {role === "medico" && (
-        <>
-          <select value={f.specialty} onChange={set("specialty")} className={FIELD}>
-            <option value="">Tipo de profesional…</option>
-            {SPECIALTIES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-            <option value={OTHER}>Otra…</option>
-          </select>
-          {f.specialty === OTHER && (
-            <input
-              value={f.specialtyOther}
-              onChange={set("specialtyOther")}
-              placeholder="Especificá la especialidad / profesión"
-              className={FIELD}
-            />
-          )}
-          <input value={f.roomLabel} onChange={set("roomLabel")} placeholder="Consultorio / box (opcional)" className={FIELD} />
-        </>
-      )}
-
-      <p className="text-[11px] text-muted">
-        La persona entra con su DNI o email y “Olvidé mi PIN” para elegir su PIN.
-      </p>
-      <button className={BTN_DARK} disabled={busy || !ready} onClick={submit}>
-        Dar de alta
-      </button>
-      {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
-    </div>
-  );
-}
-
-/** Shown right after a consultorio is created, while there are no professionals yet. */
-function OnboardingChecklist() {
-  return (
-    <aside className={`${CARD} border-ink/20 bg-canvas`}>
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">Primeros pasos</h3>
-      <ul className="space-y-1.5 text-[12px] text-ink/80">
-        <li>• Agregá tus profesionales acá arriba (o desde el chat).</li>
-        <li>• Revisá dirección y horarios en el panel “Consultorio”.</li>
-        <li>• Cargá pacientes desde la pestaña “Pacientes” o el chat.</li>
-        <li>• Cada profesional carga sus precios y su política de cambios de turno.</li>
-      </ul>
-    </aside>
-  );
-}
-
-function ChangePolicyCard({
-  settings,
-  onDone,
-}: {
-  settings: ProviderSettings;
-  onDone: (msg: string) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-
-  async function patch(body: Partial<ProviderSettings>) {
-    setBusy(true);
-    try {
-      const r = await fetch("/api/providers/settings", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (r.ok) onDone("Política de cambios actualizada.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <aside className={CARD}>
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">Cambios de turno (mi agenda)</h3>
-
-      <Toggle
-        label="¿Quién puede sacar o cambiar turnos?"
-        value={settings.whoCanChange}
-        disabled={busy}
-        options={[
-          { value: "anyone", label: "Cualquiera (incluye paciente)" },
-          { value: "staff_only", label: "Solo recepción y yo" },
-        ]}
-        onChange={(v) => patch({ whoCanChange: v as ProviderSettings["whoCanChange"] })}
-      />
-
-      <Toggle
-        label="Cambios del paciente con menos de 24 h"
-        value={settings.lateChangePolicy}
-        disabled={busy}
-        options={[
-          { value: "direct", label: "Directos" },
-          { value: "needs_approval", label: "Requieren mi aprobación" },
-        ]}
-        onChange={(v) => patch({ lateChangePolicy: v as ProviderSettings["lateChangePolicy"] })}
-      />
-    </aside>
-  );
-}
-
-function Toggle({
-  label,
-  value,
-  options,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: { value: string; label: string }[];
-  disabled?: boolean;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <p className="text-[12px] font-semibold text-ink">{label}</p>
-      <div className="flex flex-col gap-1">
-        {options.map((o) => (
-          <button
-            key={o.value}
-            disabled={disabled || o.value === value}
-            onClick={() => onChange(o.value)}
-            className={`rounded-md border px-2.5 py-1.5 text-left text-[12px] transition-colors ${
-              o.value === value
-                ? "border-ink bg-ink text-white"
-                : "border-hairline text-ink hover:border-ink disabled:opacity-40"
-            }`}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ChangeRequestsCard({ items, onDone }: { items: ChangeReq[]; onDone: (msg: string) => void }) {
-  return (
-    <aside className={CARD}>
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">
-        Pedidos de cambio <span className="text-[11px] text-muted">({items.length})</span>
-      </h3>
-      {items.map((it) => (
-        <ChangeRequestRow key={it.id} it={it} onDone={onDone} />
-      ))}
-    </aside>
-  );
-}
-
-function ChangeRequestRow({ it, onDone }: { it: ChangeReq; onDone: (msg: string) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function decide(approved: boolean) {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await fetch("/api/appointment-changes", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: it.id, approved }),
-      });
-      const d = await r.json();
-      if (!r.ok || !d.ok) {
-        setError(d.error ?? "No se pudo procesar.");
-        return;
-      }
-      onDone(
-        approved
-          ? `Cambio aplicado (${it.kind === "cancel" ? "cancelación" : "reprogramación"}).`
-          : "Pedido rechazado.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="space-y-2 rounded-lg border border-hairline p-3">
-      <p className="text-[13px] font-semibold text-ink">
-        {it.kind === "cancel" ? "Cancelar" : "Reprogramar"} · {it.patientName}
-      </p>
-      <p className="text-[12px] text-muted">
-        {it.providerName} · {fmtDateTime(it.currentStart)}
-        {it.reason ? ` · ${it.reason}` : ""}
-      </p>
-      <p className="text-[11px] text-muted/80">Pedido por {it.requestedBy}</p>
-      {it.appointmentStatus && it.appointmentStatus !== "scheduled" && (
-        <p className="text-[11px] text-[#9a6a1f]">El turno ya está {it.appointmentStatus}.</p>
-      )}
-      <div className="flex gap-2">
-        <button className={BTN_DARK} disabled={busy} onClick={() => decide(true)}>
-          Aprobar
-        </button>
-        <button className={BTN} disabled={busy} onClick={() => decide(false)}>
-          Rechazar
-        </button>
-      </div>
-      {error && <p className="text-[12px] text-[#c0392b]">{error}</p>}
-    </div>
   );
 }
 
@@ -928,87 +503,15 @@ function ChangeRequestRow({ it, onDone }: { it: ChangeReq; onDone: (msg: string)
 function PatientChangeRequests({ items }: { items: ChangeReq[] }) {
   return (
     <aside className={CARD}>
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">Mis pedidos de cambio</h3>
+      <h3 className="text-[14px] font-medium tracking-tight text-ink">Mis pedidos de cambio</h3>
       {items.map((it) => (
         <div key={it.id} className="rounded-lg border border-hairline px-3 py-2">
           <p className="text-[12px] font-medium text-ink">
             {it.kind === "cancel" ? "Cancelación" : "Reprogramación"} · {fmtDateTime(it.currentStart)}
           </p>
-          <p className="text-[11px] text-[#9a6a1f]">En revisión del profesional.</p>
+          <p className="text-[11px] text-neutral-300">En revisión del profesional.</p>
         </div>
       ))}
     </aside>
-  );
-}
-
-function InfoRow({ label, value }: { label: string; value: string }) {
-  if (!value) return null;
-  return (
-    <p className="text-muted">
-      <span className="text-ink/50">{label}: </span>
-      {value}
-    </p>
-  );
-}
-
-function PatientProfile({ p }: { p: Extract<SystemData, { role: "paciente" }>["profile"] }) {
-  const dob = new Date(`${p.dateOfBirth}T12:00:00`).toLocaleDateString("es-AR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-
-  return (
-    <aside className={CARD}>
-      <h3 className="text-[14px] font-semibold tracking-tight text-ink">Mi ficha</h3>
-      <div className="space-y-0.5 text-[13px]">
-        <p className="text-[15px] font-semibold text-ink">{p.fullName}</p>
-        <p className="text-muted">
-          DNI {p.dni} · nació el {dob}
-        </p>
-        <p className="text-muted">{p.coverage}</p>
-        {p.phone && <p className="text-muted">{p.phone}</p>}
-        {p.email && <p className="text-muted">{p.email}</p>}
-      </div>
-
-      <Chips title="Alergias" items={p.allergies} empty="Sin alergias registradas." />
-      <Chips title="Condiciones activas" items={p.activeConditions} empty="Sin condiciones registradas." />
-
-      <div className="space-y-1.5">
-        <p className="text-[12px] font-semibold uppercase tracking-wide text-muted">Medicación</p>
-        {p.medications.length === 0 && <p className="text-[12px] text-muted">Sin medicación registrada.</p>}
-        {p.medications.map((m, i) => (
-          <div key={i} className="flex items-center justify-between rounded-lg border border-hairline px-3 py-1.5">
-            <span className="text-[12px] text-ink">
-              {m.name} <span className="text-muted">{m.dose}</span>
-            </span>
-            {m.chronic && (
-              <span className="rounded-full bg-canvas px-2 py-0.5 text-[10px] font-semibold text-muted">crónica</span>
-            )}
-          </div>
-        ))}
-      </div>
-
-      <Chips title="Consultorios" items={p.orgs} empty="—" />
-    </aside>
-  );
-}
-
-function Chips({ title, items, empty }: { title: string; items: string[]; empty: string }) {
-  return (
-    <div className="space-y-1.5">
-      <p className="text-[12px] font-semibold uppercase tracking-wide text-muted">{title}</p>
-      {items.length === 0 ? (
-        <p className="text-[12px] text-muted">{empty}</p>
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          {items.map((it, i) => (
-            <span key={i} className="rounded-full border border-hairline px-2.5 py-1 text-[12px] text-ink">
-              {it}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
   );
 }

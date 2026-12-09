@@ -1,5 +1,5 @@
 import { actorFromRequest } from "@/lib/auth/actor";
-import { DEMO_TODAY } from "@/lib/domain/clock";
+import { todayIso } from "@/lib/domain/clock";
 import {
   freeSlotCount,
   getAppointmentsForPatient,
@@ -15,7 +15,7 @@ import type { Appointment } from "@/lib/domain/types";
 function dayLabel(date: string): string {
   const d = new Date(`${date}T12:00:00`);
   const s = d.toLocaleDateString("es-AR", { weekday: "long", day: "2-digit", month: "2-digit" });
-  return date === DEMO_TODAY ? `Hoy · ${s}` : s;
+  return date === todayIso() ? `Hoy · ${s}` : s;
 }
 
 function groupByDate<T>(rows: { date: string; item: T }[]): { date: string; label: string; items: T[] }[] {
@@ -27,16 +27,19 @@ function groupByDate<T>(rows: { date: string; item: T }[]): { date: string; labe
   return [...map.entries()].map(([date, items]) => ({ date, label: dayLabel(date), items }));
 }
 
-/** Mini schedule. Professional: their agenda in the active org. Patient: their turns across all orgs. */
+/**
+ * Mini schedule. Professional: their agenda in the active org. Patient: their turns across all orgs.
+ * Cada ítem lleva `id` (turno) y `start`: la app móvil los usa para cancelar y programar recordatorios.
+ */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
   if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
 
-  const upcoming = (a: Appointment) => a.start.slice(0, 10) >= DEMO_TODAY && a.status !== "cancelled";
+  const upcoming = (a: Appointment) => a.start.slice(0, 10) >= todayIso() && a.status !== "cancelled";
 
   if (actor.role === "medico" && actor.activeOrg?.providerId) {
     const pid = actor.activeOrg.providerId;
-    const today = await providerAgenda(pid, DEMO_TODAY);
+    const today = await providerAgenda(pid, todayIso());
     const estimatedFor = (id: string) =>
       [today.inAttention, today.next, ...today.upcoming].find((e) => e?.appointmentId === id)?.estimated;
 
@@ -45,12 +48,14 @@ export async function GET(req: Request) {
       appts.map(async (a) => ({
         date: a.start.slice(0, 10),
         item: {
+          id: a.id,
+          start: a.start,
           time: a.start.slice(11, 16),
           who: (await getPatient(a.patientId))?.fullName ?? a.patientId,
           reason: a.reason,
           status: a.status,
           birthday: await isBirthday(a.patientId, a.start.slice(0, 10)),
-          estimated: a.start.slice(0, 10) === DEMO_TODAY ? estimatedFor(a.id) : undefined,
+          estimated: a.start.slice(0, 10) === todayIso() ? estimatedFor(a.id) : undefined,
         },
       })),
     );
@@ -70,8 +75,8 @@ export async function GET(req: Request) {
       appts.map(async (a) => {
         const prov = await getProvider(a.providerId);
         let estimated: string | undefined;
-        if (a.start.slice(0, 10) === DEMO_TODAY) {
-          const ag = await providerAgenda(a.providerId, DEMO_TODAY);
+        if (a.start.slice(0, 10) === todayIso()) {
+          const ag = await providerAgenda(a.providerId, todayIso());
           estimated = [ag.inAttention, ag.next, ...ag.upcoming].find((e) => e?.appointmentId === a.id)?.estimated;
         }
         const org = await getOrganization(a.organizationId);
@@ -79,9 +84,13 @@ export async function GET(req: Request) {
         return {
           date: a.start.slice(0, 10),
           item: {
+            id: a.id,
+            start: a.start,
             time: a.start.slice(11, 16),
             who: prov ? `${prov.name} · ${prov.specialty}` : a.providerId,
             reason: multiOrg ? `${a.reason} · ${orgName}` : a.reason,
+            organization: orgName,
+            address: org?.address ?? "",
             status: a.status,
             birthday: false,
             estimated,

@@ -1,3 +1,4 @@
+import { audit } from "@/lib/audit";
 import { actorFromRequest } from "@/lib/auth/actor";
 import {
   getPatient,
@@ -5,8 +6,12 @@ import {
   listMedications,
   patientInOrg,
   updatePatient,
+  emailTakenByOther,
+  normEmail,
+  syncPatientLogin,
   type PatientPatch,
 } from "@/lib/db/repo";
+import { getNotifier } from "@/lib/notify";
 import type { Actor } from "@/lib/domain/types";
 
 type Access = { ok: true } | { ok: false; status: number; error: string };
@@ -49,6 +54,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (!(await getPatient(id))) return Response.json({ error: "Paciente no encontrado." }, { status: 404 });
   const access = await checkAccess(actor, id);
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
+  await audit({ action: "patient.read", actor, resourceType: "patient", resourceId: id, patientId: id, req });
   return Response.json({ ok: true, patient: await ficha(id) });
 }
 
@@ -97,6 +103,33 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     }
   }
 
-  await updatePatient(id, patch);
+  if (typeof patch.email === "string" && (await emailTakenByOther(patch.email, id))) {
+    return Response.json({ ok: false, error: "Ese email ya es de otra cuenta." }, { status: 409 });
+  }
+
+  const before = (await getPatient(id))!;
+  const after = (await updatePatient(id, patch))!;
+  const emailChanged = normEmail(before.email ?? "") !== normEmail(after.email ?? "");
+  const phoneChanged = (before.phone ?? "").replace(/\D/g, "") !== (after.phone ?? "").replace(/\D/g, "");
+  await syncPatientLogin(
+    id,
+    { name: after.fullName, email: after.email ?? "", phone: after.phone ?? "", dni: after.dni },
+    emailChanged || phoneChanged,
+  );
+  // El email y el teléfono son por donde se recupera el PIN: si alguien del consultorio los cambia,
+  // se le avisa al email anterior (así un cambio indebido no pasa desapercibido).
+  if (emailChanged && before.email) {
+    await getNotifier()
+      .send({
+        channel: "email",
+        to: before.email,
+        subject: "Cambió el email de tu cuenta de Klavdia",
+        body:
+          `Hola ${before.fullName}: ${actor.activeOrg?.name ?? "tu consultorio"} cambió el email de tu ficha a ${after.email}. ` +
+          "Si no lo pediste, comunicate con el consultorio.",
+      })
+      .catch(() => {});
+  }
+  await audit({ action: "patient.update", actor, resourceType: "patient", resourceId: id, patientId: id, detail: Object.keys(patch).join(","), req });
   return Response.json({ ok: true, patient: await ficha(id) });
 }

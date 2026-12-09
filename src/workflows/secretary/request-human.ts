@@ -6,7 +6,6 @@ import type {
   RiskLevel,
 } from "@/lib/approvals/types";
 import { addPendingRequest, resolvePendingRequest } from "@/lib/approvals/registry";
-import { isSlackEnabled, postHumanRequest, updateResolvedMessage } from "@/lib/slack/client";
 import { humanHook } from "./hooks";
 
 export interface RequestHumanArgs {
@@ -18,13 +17,15 @@ export interface RequestHumanArgs {
   details?: string;
   riskLevel?: RiskLevel;
   patientName?: string;
+  /** Id de lo que se aprueba (paciente / factura): la aprobación solo sirve para eso. */
+  subjectId?: string;
   question?: string;
   /** Name of the person whose chat triggered this. */
   requestedBy?: string;
 }
 
 /**
- * Suspends the workflow until a human responds via the web UI or Slack.
+ * Suspends the workflow until a human responds via the web UI.
  * Runs in workflow context (not a step) because it awaits a hook.
  *
  * The wait is durable and unbounded — the run consumes no resources while
@@ -54,19 +55,12 @@ async function notifyHuman(args: RequestHumanArgs): Promise<PendingHumanRequest>
     details: args.details,
     riskLevel: args.riskLevel,
     patientName: args.patientName,
+    subjectId: args.subjectId,
     question: args.question,
     requestedBy: args.requestedBy,
     createdAt: new Date().toISOString(),
     channels: ["in-app"],
   };
-
-  if (isSlackEnabled()) {
-    const posted = await postHumanRequest(req);
-    if (posted.ok && posted.ts && posted.channel) {
-      req.channels = ["slack", "in-app"];
-      req.slack = { channel: posted.channel, ts: posted.ts };
-    }
-  }
 
   await addPendingRequest(req);
   return req;
@@ -78,17 +72,5 @@ async function finalizeHuman(
 ): Promise<void> {
   "use step";
 
-  const outcome =
-    req.kind === "approval"
-      ? response.approved
-        ? `✅ Aprobado por ${response.respondedBy ?? "el equipo"}`
-        : `⛔ Rechazado por ${response.respondedBy ?? "el equipo"}${
-            response.note ? ` — ${response.note}` : ""
-          }`
-      : `✍️ Respondido por ${response.respondedBy ?? "el equipo"}: ${
-          response.answer || "(sin texto)"
-        }`;
-
-  await updateResolvedMessage(req, outcome);
   await resolvePendingRequest(req.token, response);
 }

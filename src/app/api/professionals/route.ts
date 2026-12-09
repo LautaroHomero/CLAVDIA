@@ -19,7 +19,7 @@ const phoneOk = (s: string) => s.replace(/\D/g, "").length >= 8;
  *  - New → account created from name + email + phone; the person sets their PIN
  *    the first time through "Olvidé mi PIN". Staff never hands out PINs.
  */
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const actor = await actorFromRequest(req);
   if (!actor || actor.role === "paciente" || !actor.activeOrg) {
     return Response.json({ ok: false, error: "No autorizado." }, { status: 401 });
@@ -158,4 +158,18 @@ export async function POST(req: Request) {
     reusedUser: false,
     message: `${provider.name} (${provider.specialty}) entra con su DNI o email y "Olvidé mi PIN" para elegir su PIN.`,
   });
+}
+
+/** Alta de un integrante del equipo. Un conflicto de identidad (DNI/email de otra cuenta) vuelve como 409, no como 500. */
+export async function POST(req: Request) {
+  try {
+    return await handlePost(req);
+  } catch (err) {
+    const msg = (err as Error).message;
+    if ((err as { code?: string }).code === "23505") {
+      return Response.json({ ok: false, error: "Ya hay una cuenta con ese DNI o email." }, { status: 409 });
+    }
+    if (/DNI|email|cuenta/i.test(msg)) return Response.json({ ok: false, error: msg }, { status: 409 });
+    throw err;
+  }
 }
