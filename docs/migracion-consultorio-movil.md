@@ -65,6 +65,75 @@ nuestra migración es más trabajosa que la de ellos, perdemos.
   sin casa: los PDFs de la migración (y las fotos) necesitan un storage S3-compatible (Cloudflare R2 o S3)
   en la misma decisión. No guardar PDFs en `BYTEA`.
 
+## Recorrido de un consultorio que llega desde ConsultorioMOVIL
+
+Cómo lo vive quien entra por primera vez. Reusa lo que ya existe (wizard de alta de consultorio,
+"+ Agregar al equipo", editor de horarios, "Olvidé mi PIN") y suma una sola pantalla nueva: **Mudanza**.
+
+### Quién hace qué
+
+| Paso | Secretaria (admin) | Médico |
+| --- | --- | --- |
+| Alta del consultorio y del equipo | ✓ | ✓ si trabaja solo |
+| Horarios | ✓ | ✓ los suyos |
+| Padrón de pacientes (CSV) | ✓ | ✓ |
+| Turnos ya dados en ConsultorioMOVIL | ✓ | — |
+| Historias clínicas (PDF) | ✗ no ve HC | ✓ **cada uno las suyas** |
+
+La secretaria no puede importar HC: son datos de salud y en Klavdia recepción no ve notas clínicas.
+Además ConsultorioMOVIL solo deja exportar a cada médico sus propias evoluciones.
+
+### Paso a paso
+
+**0. Registrarse (existe).** En `/login` → "Registrar un consultorio": el wizard de 3 pasos
+(consultorio → mi cuenta con DNI → confirmar). Se agrega una pregunta en el paso 1:
+*"¿Usás otro sistema hoy?"* → ConsultorioMOVIL / Otro / Empiezo de cero. Si elige ConsultorioMOVIL,
+al entrar ve la Mudanza. Elige su PIN con "Olvidé mi PIN", como siempre.
+
+**1. Pantalla Mudanza** (Sistema → Mudanza, y una tarjeta fija en "Hoy" hasta terminar). Es una lista
+de pasos con estado, en el orden en que conviene hacerlos; se puede cortar y seguir otro día:
+
+1. **Tu equipo** → abre "+ Agregar al equipo" (existe). Por cada médico: DNI, nombre, email, celular,
+   especialidad. Cada uno recibe el aviso para elegir su PIN.
+2. **Horarios** → abre el editor de horario semanal de cada médico (existe). Sin esto no hay agenda.
+3. **Pacientes** → importador del padrón (sección 1 de la propuesta):
+   - Instrucciones con capturas de dónde se baja el listado en ConsultorioMOVIL (ruta exacta a
+     confirmar con un archivo real; el listado tiene las 19 columnas ya verificadas).
+   - Sube el archivo → ve la **vista previa**: "9.950 nuevos · 120 ya estaban en Klavdia · 1.943 sin
+     documento (no se importan) · 160 con problemas". Puede abrir cada grupo y corregir filas.
+   - "Importar" → corre en segundo plano con barra de progreso; puede seguir usando el sistema.
+   - Al terminar: resumen y botón para **descargar el listado de los que quedaron afuera** (sin
+     documento y con problemas), para darlos de alta a mano cuando vuelvan.
+4. **Turnos ya dados** → los turnos futuros que el consultorio tiene en ConsultorioMOVIL. No hay
+   export conocido, así que: la secretaria los carga desde la agenda de Klavdia con la de
+   ConsultorioMOVIL al lado (con el padrón ya importado, es buscar por DNI o nombre y elegir horario),
+   empezando por los de esta semana. Si Cormos entrega un export, se importa acá.
+5. **Historias clínicas** → este paso aparece **en el usuario de cada médico**, no en el de la
+   secretaria. Le ofrece, en este orden:
+   - *Pedirle todo a ConsultorioMOVIL*: un texto listo para copiar y mandar a Cormos pidiendo el
+     export completo de sus HC.
+   - *Descarga asistida*: instalar el asistente y dejarlo bajando los PDFs (sección 3).
+   - *Subir PDFs*: arrastrar una carpeta o un .zip → asociación automática por DNI → cola de revisión
+     (sección 2), ordenada por los pacientes que tiene que ver primero.
+6. **Avisar a los pacientes** (opcional, al final) → invitación a la app por DNI + celular, a quienes
+   el consultorio elija.
+
+**2. El primer día de atención.** No hace falta haber terminado las HC. Con equipo, horarios,
+padrón y turnos de la semana cargados, el consultorio ya funciona. Cuando el médico abre la ficha de
+un paciente cuya HC todavía no se migró, ve un aviso: *"Historia de ConsultorioMOVIL sin cargar —
+arrastrá el PDF acá"*. Lo suelta, se asocia solo a ese paciente, y en unos segundos tiene las
+evoluciones para revisar al lado del PDF. Así la migración avanza sola con la agenda.
+
+**3. Cuándo termina.** La Mudanza se da por terminada cuando el admin la cierra. Las HC que falten
+siguen pudiéndose subir desde la ficha de cada paciente, sin fecha límite.
+
+### Qué hay que construir para este recorrido
+
+- Pregunta "¿Usás otro sistema?" en el wizard (chico).
+- Pantalla Mudanza con los pasos y su estado (chica: casi todo enlaza a pantallas que existen).
+- Importador del padrón (Fase 1) y carga de PDFs con revisión (Fase 2).
+- Aviso + zona para soltar el PDF en la ficha del paciente (chico, va con la Fase 2).
+
 ## Propuesta
 
 ### 1. Importador del padrón (CSV/Excel)
