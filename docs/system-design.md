@@ -292,7 +292,7 @@ hasta que un consultorio lo pida; agregarlo después es un valor más del mismo 
 ### Modelo
 | Cambio | Detalle |
 | --- | --- |
-| `organizations.patient_booking` | `'off' \| 'open'`, default `'off'` (fail-closed: una clínica nueva no expone horarios hasta decidirlo). |
+| `organizations.patient_booking` | `'off' \| 'open'`, default `'open'` desde `0034` (cualquier paciente puede reservar en un consultorio nuevo; cerrarlo es la excepción). Antes de `0034` nacía en `'off'`. |
 | `provider_settings.patient_booking` | Override opcional por profesional (`NULL` = hereda). Solo puede **restringir**: con la clínica en `off` ningún override abre nada. |
 | `price_list_items` como catálogo de prácticas | Se reutiliza (`kind` = `consulta` \| `tratamiento`) en vez de crear `services`. Se agrega `duration_minutes` y `patient_bookable BOOLEAN` (hay prácticas que solo agenda la secretaría). |
 | `appointments.item_id` | FK a `price_list_items`; `reason` queda como nota libre. El precio deja de deducirse del texto (`priceForReason`) cuando hay `item_id`. |
