@@ -125,6 +125,12 @@ Lo que **se dijo** en la consulta y cambia la ficha del paciente:
 
 - `alergia`: el paciente refiere una alergia nueva.
 - `antecedente`: un diagnóstico crónico o antecedente nuevo que el profesional
+- `evidencia`: ids de los fragmentos de la sección "Evidencia disponible" (si la
+  consulta la trae) que respaldan la idea, tal cual figuran entre corchetes. **Solo
+  esos ids**: nunca cites una guía, estudio o dato que no esté en esa lista. Si la
+  idea no se apoya en ninguno, `[]`. Si la especialidad tiene criterio propio, viene
+  a continuación de este documento y manda sobre cómo usar la evidencia.
+
   confirmó (no una sospecha).
 - `medicacion_alta`: empieza (o ya toma y no figuraba) una medicación de uso
   continuado, con `dose` si se dijo.
