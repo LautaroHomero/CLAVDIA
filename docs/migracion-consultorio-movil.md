@@ -23,7 +23,7 @@ Fuente: su centro de ayuda público ([ayuda.cormos.com.ar/consultoriomovil](http
 
 | Qué | Cómo sale | Notas |
 | --- | --- | --- |
-| Padrón de pacientes | Excel | MediFlow (competidor) documenta que importa "el archivo Excel de ConsultorioMOVIL", 19 columnas: apellido, nombres, tipo y nro. de documento, nacimiento, sexo, teléfono, celular, email, financiador, plan, nro. de afiliado, y otras 8 que no detalla. |
+| Padrón de pacientes | CSV (también Excel) | 19 columnas. Detalle verificado con un archivo real en la sección 1. |
 | HC completa de un paciente | PDF, **de a un paciente**: HC & Resumen → PDF | Incluye **solo las evoluciones escritas por quien exporta**, en orden cronológico, con adjuntos como miniaturas. |
 | Una evolución | PDF, botón Exportar en la evolución | |
 | Reporte de Atendidos | Excel / PDF por rango de fechas | Columnas: Fecha, Paciente, Médico, Financiador. Sirve para reconstruir "cuándo vino" sin abrir cada HC. |
@@ -67,36 +67,66 @@ nuestra migración es más trabajosa que la de ellos, perdemos.
 
 ## Propuesta
 
-### 1. Importador del padrón (Excel/CSV)
+### 1. Importador del padrón (CSV/Excel)
 
 Pantalla en Sistema → Pacientes → **Importar**, solo para admin del consultorio.
 
-1. Sube el archivo (`.xlsx`, `.xls` o `.csv`). Se parsea **en el servidor**, no se guarda el archivo.
-2. **Mapeo de columnas**: preset "ConsultorioMOVIL" que reconoce los encabezados conocidos; si algo no
-   matchea, el admin lo asigna a mano (desplegable por columna). El mapeo queda guardado para el
-   próximo médico.
+#### Qué trae el archivo real
 
-   | ConsultorioMOVIL | Klavdia |
-   | --- | --- |
-   | Apellido + Nombres | `full_name` ("Nombres Apellido") |
-   | Nro. de documento | `dni` (solo dígitos; tipo ≠ DNI → se marca para revisar) |
-   | Fecha de nacimiento | `date_of_birth` (dd/mm/aaaa → ISO) |
-   | Celular (si no, Teléfono) | `phone` (normalizado a +54 9 …) |
-   | Email | `email` |
-   | Financiador + Plan + Nro. afiliado | `coverage` ("OSDE 310 · 61234567801") |
-   | Sexo y el resto | por ahora no se importan (no tenemos columna). |
+Revisamos un `ListadoPacientes.csv` real exportado de ConsultorioMOVIL (10.613 pacientes de un
+consultorio; el archivo **no** está en el repo, son datos de salud). Formato: CSV UTF-8 con BOM,
+separado por comas, fin de línea CRLF, 19 columnas:
 
-3. **Vista previa antes de grabar**, con tres grupos: *nuevos*, *ya existen* (mismo DNI en Klavdia) y
-   *con problemas* (sin DNI, DNI inválido, fecha imposible, DNI repetido dentro del archivo).
+| Columna de ConsultorioMOVIL | Cómo viene | → Klavdia |
+| --- | --- | --- |
+| `Apellido`, `Nombres` | siempre completos | `full_name` = "Nombres Apellido" (con mayúsculas normalizadas) |
+| `Tipo de documento` + `Número de documento` | 82 % con documento (casi todo DNI de 7–8 dígitos; unos pocos pasaportes y cédulas extranjeras). **18 % (1.943) sin documento.** | `dni` (solo dígitos). Tipo ≠ DNI → se guarda igual y se marca. |
+| `Fecha de nacimiento` | `dd-mm-aaaa`; 13 % vacía. **`09-09-2000` (386 veces) y `09-09-2023` (102) son valores de relleno**, no fechas reales. | `date_of_birth` ISO; los rellenos se importan como vacío |
+| `Financiador / Seguro` | **vacío en el 99,8 %** | — |
+| `Nro. Afiliado` | 24 % completo, y **ahí adentro está la obra social**: "OSMECON 1234 567890 12", "OSDE", "SWISS MEDICAL …" | se parte en financiador (texto inicial) + número → `coverage` ("OSMECON · 1234 567890 12"). Si no hay nada: "Particular". |
+| `Celular / Otro` | casi siempre completo. Dos formatos: 66 % `549…` (internacional sin `+`) y 27 % `011 15…`/`011 …` (local) | `phone` normalizado a `+54 9 …`; lo que no se pueda normalizar se guarda tal cual y se marca |
+| `Teléfono de casa` | 19 % completo | si no hay celular, va a `phone`; si no, a `notes` |
+| `Email` | 81 % completo, 5 inválidos. **913 emails los comparten 2.126 pacientes** (familias: padres con hijos) | `email` (en `patients` no es único, está bien) |
+| `Género` | Mujer / Hombre, 2 % vacío | no tenemos columna; por ahora no se importa |
+| `Dirección`, `Localidad`, `Provincia`, `País` | 80 % con calle y localidad; `Número`, `Piso`, `Departamento`, `Código Postal` **siempre vacíos** | no tenemos columnas; por ahora no se importa (o va a `notes` si el consultorio lo pide) |
+
+Problemas de forma que el parser tiene que tolerar:
+
+- 2.062 filas vienen con una columna menos al final (falta `Provincia`): es normal, no es error.
+- 15 filas están rotas (faltan entre 3 y 14 columnas) y 149 tienen el nombre en guiones (`----`): son
+  basura de la carga original → van a *con problemas*.
+- 10 documentos traen letras o símbolos, 3 son dígitos repetidos (`11111111`) → *con problemas*.
+- 1.101 pacientes son menores (nacidos desde 2008): muchas veces comparten email y celular con el
+  adulto a cargo. ConsultorioMOVIL tiene la figura de "cuidador"; nosotros todavía no.
+- Casi no hay duplicados internos: 6 pares con el mismo nombre y nacimiento, y 2 pacientes sin
+  documento que coinciden con uno que sí lo tiene.
+
+#### Cómo se importa
+
+1. Sube el archivo (`.csv`, `.xlsx` o `.xls`). Se parsea **en el servidor**, no se guarda el archivo.
+2. **Mapeo de columnas**: preset "ConsultorioMOVIL" con los encabezados de arriba, reconocidos por
+   nombre (sin depender del orden). Si un encabezado no matchea, el admin lo asigna a mano y el mapeo
+   queda guardado.
+3. **Vista previa antes de grabar**, con cuatro grupos: *nuevos*, *ya existen en Klavdia* (mismo DNI),
+   *sin documento* y *con problemas* (filas rotas, nombre basura, documento inválido, DNI repetido en
+   el archivo).
 4. **Dedupe por DNI**, nunca por email ni por nombre (§4.1 del README):
    - DNI nuevo → `createPatient` + vínculo con el consultorio.
    - DNI existente → **no se pisa la ficha global** (es de la persona y la comparten otros consultorios):
-     se vincula al consultorio y solo se completan campos vacíos. Si el nombre o la fecha de nacimiento
-     no coinciden, va a *con problemas* para que lo resuelva una persona.
-   - Sin DNI → no se importa (se lista para cargar a mano).
+     se vincula al consultorio y solo se completan campos vacíos. Si nombre o nacimiento no coinciden,
+     va a *con problemas* para que lo resuelva una persona.
+   - **Sin documento (18 %)**: no se pueden descartar, son casi 2.000 pacientes con historia. Propuesta:
+     se importan como **ficha del consultorio "a completar"** (`dni` vacío), visibles solo en ese
+     consultorio, **nunca** fusionadas automáticamente con una ficha global, y la ficha pide el DNI la
+     próxima vez que el paciente viene. Dentro del archivo se deduplican por apellido + nombres + nacimiento
+     + celular. Sin DNI no pueden tener usuario ni entrar a la app hasta completarlo.
 5. Grabado idempotente: volver a subir el mismo archivo no duplica nada. Todo queda en `audit_log`.
 6. **No se crean usuarios ni se mandan mensajes** a los pacientes en la importación. La invitación a la
-   app es un paso aparte y explícito del consultorio (y el PIN lo elige la persona, como siempre).
+   app es un paso aparte y explícito del consultorio. Como hay emails compartidos por familias y
+   `users.email` es único, la invitación tiene que ir por DNI + celular, no por email.
+
+Para 10.000 filas, el grabado va por tandas (ej. 500 por transacción) en segundo plano, con progreso en
+pantalla; no en un solo request.
 
 Bonus barato: importar también el **Reporte de Atendidos** (Fecha, Paciente, Médico) para tener "última
 visita" y frecuencia sin tocar ningún PDF.
@@ -155,7 +185,8 @@ criterio del agente.
 
 ### 3. Sacar a los médicos del "uno por uno"
 
-En orden de preferencia:
+Escala real: el consultorio del archivo de prueba tiene **10.613 pacientes**. A un minuto por PDF son
+más de 170 horas de clics; bajar todo a mano no es una opción. En orden de preferencia:
 
 1. **Pedirle a Cormos un export completo.** El médico es el responsable de esos datos y ConsultorioMOVIL
    es quien los trata por cuenta de él: tiene derecho a pedir su base completa. Le damos al médico un
@@ -218,4 +249,6 @@ los carga o se los pedimos a Cormos), saldos y facturación, recetas emitidas.
 2. ¿Quién le escribe a Cormos, nosotros o el médico? (Pesa más si lo pide el médico como responsable.)
 3. Storage para los PDFs con la mudanza a Neon: ¿Cloudflare R2 (ya usamos Cloudflare para la
    transcripción) o S3?
-4. ¿La HC importada se muestra al paciente en su app como las consultas nuevas, o solo al médico?
+4. Pacientes sin documento (18 % del archivo real): ¿se importan como ficha "a completar" del
+   consultorio (propuesta) o se dejan afuera?
+5. ¿La HC importada se muestra al paciente en su app como las consultas nuevas, o solo al médico?
