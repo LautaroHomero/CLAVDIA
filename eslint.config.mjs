@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // App móvil (Expo): tiene su propio tsconfig y lint.
     "mobile/**",
+    // wasm de MediaPipe copiado de node_modules (scripts/mediapipe-setup.mjs).
+    "public/mediapipe/**",
   ]),
 ]);
 

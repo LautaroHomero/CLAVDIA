@@ -80,6 +80,7 @@ export async function linkView(p: LinkPayload): Promise<LinkView | null> {
       canChange: access.ok,
     };
   }
+  if (p.k !== "oferta") return null;
   const [w, slot] = await Promise.all([getWaitlistEntry(p.w), getSlot(p.s)]);
   if (!w || !slot) return null;
   const [prov, org, current] = await Promise.all([

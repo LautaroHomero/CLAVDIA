@@ -3,15 +3,25 @@ import { withWorkflow } from "workflow/next";
 
 const isDev = process.env.NODE_ENV !== "production";
 
+// Fotos de evolución: el navegador las lee y las sube directo al bucket privado de Supabase con URLs firmadas,
+// así que ese (y solo ese) origen se agrega a img-src y connect-src.
+const storageOrigin = (() => {
+  try {
+    return process.env.SUPABASE_URL ? new URL(process.env.SUPABASE_URL).origin : "";
+  } catch {
+    return "";
+  }
+})();
+
 // Next inyecta scripts inline (y el tema se aplica con uno propio), por eso 'unsafe-inline'.
 // El resto se cierra: sin iframes ajenos, sin plugins, sin conexiones a otros orígenes.
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  `img-src 'self' data: blob: ${storageOrigin}`.trim(),
   "font-src 'self' data:",
-  `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
+  `connect-src 'self' ${storageOrigin}${isDev ? " ws: wss:" : ""}`,
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",
@@ -25,7 +35,7 @@ const securityHeaders = [
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(), geolocation=(), payment=(), microphone=(self)" },
+  { key: "Permissions-Policy", value: "camera=(self), geolocation=(), payment=(), microphone=(self)" },
   ...(isDev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
 ];
 

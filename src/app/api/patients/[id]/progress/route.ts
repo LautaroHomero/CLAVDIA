@@ -1,9 +1,10 @@
 import { audit } from "@/lib/audit";
 import { actorFromRequest } from "@/lib/auth/actor";
-import { addProgressPhoto, listProgressPhotos } from "@/lib/db/progress-repo";
+import { listActiveShares, listAssessments, listMeasurements, listProgressPhotos } from "@/lib/db/progress-repo";
 import { patientInOrg } from "@/lib/db/repo";
+import { shareUrl } from "@/lib/share-url";
 import { realNowIso } from "@/lib/domain/clock";
-import { parseUpload } from "@/lib/domain/progress";
+import { prepareUpload } from "@/lib/domain/progress-upload";
 
 export const maxDuration = 30;
 
@@ -25,35 +26,37 @@ async function authorize(req: Request, ctx: { params: Promise<{ id: string }> })
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const a = await authorize(req, ctx);
   if (a.error) return a.error;
-  const photos = await listProgressPhotos(a.patientId, a.org.id, a.org.providerId);
+  const now = realNowIso();
+  const [photos, measurements, assessments, shares] = await Promise.all([
+    listProgressPhotos(a.patientId, a.org.id, a.org.providerId),
+    listMeasurements(a.patientId, a.org.id, a.org.providerId),
+    listAssessments(a.patientId, a.org.id, a.org.providerId),
+    listActiveShares(a.patientId, a.org.id, a.org.providerId, now),
+  ]);
   await audit({ action: "patient.read", actor: a.actor, resourceType: "progress", resourceId: a.patientId, patientId: a.patientId, req });
-  return Response.json({ ok: true, photos });
+  return Response.json({ ok: true, photos,
+    measurements,
+    assessments,
+    shares: shares.map((x) => ({ id: x.id, caseId: x.caseId, photoIds: x.photoIds, expiresAt: x.expiresAt, createdAt: x.createdAt, viewCount: x.viewCount, url: shareUrl(x, req) })),
+  });
 }
 
 /**
- * Carga una foto. multipart/form-data con `image` y `thumb` (JPEG ya reducidos en el navegador) más
- * treatment, area, angle, stage, takenOn, sessionOn, note, visibleToPatient, width, height.
+ * Prepara la carga de una foto. JSON con los metadatos (tratamiento, zona, ángulo, momento, fechas, nota,
+ * visibleToPatient, consent). Crea la foto "pendiente" y devuelve URLs firmadas para que el navegador suba
+ * `full` y `thumb` (JPEG ya reducidos, sin EXIF) directo al bucket; después se confirma en
+ * `POST /api/progress/[id]/confirm`.
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const a = await authorize(req, ctx);
   if (a.error) return a.error;
-  let form: FormData;
-  try {
-    form = await req.formData();
-  } catch {
-    return Response.json({ error: "Formulario inválido." }, { status: 400 });
-  }
-  const now = realNowIso();
-  const parsed = await parseUpload(form, now.slice(0, 10));
-  if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
-  const photo = await addProgressPhoto({
-    ...parsed.value,
-    organizationId: a.org.id,
-    patientId: a.patientId,
-    providerId: a.org.providerId,
-    createdBy: a.actor.userId,
-    createdAt: now,
-  });
-  await audit({ action: "patient.update", actor: a.actor, resourceType: "progress", resourceId: photo.id, patientId: a.patientId, detail: "foto de evolución", req });
-  return Response.json({ ok: true, photo });
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object") return Response.json({ error: "Pedido inválido." }, { status: 400 });
+  const r = await prepareUpload(
+    { organizationId: a.org.id, patientId: a.patientId, providerId: a.org.providerId, userId: a.actor.userId, role: a.actor.role },
+    body,
+    req,
+  );
+  if (!r.ok) return Response.json({ error: r.error, code: r.code }, { status: r.status });
+  return Response.json({ ok: true, photo: r.photo, uploads: r.uploads });
 }
