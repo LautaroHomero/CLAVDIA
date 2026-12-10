@@ -117,6 +117,7 @@ export function StaffShell({
                 go("pacientes");
                 setFichaId(id);
               }}
+              onNewAppointment={() => go("agenda")}
             />
           )}
           {aiEnabled && section === "chat" && <ChatView actor={actor} thread={thread} />}

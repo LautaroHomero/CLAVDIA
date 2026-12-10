@@ -28,7 +28,7 @@ export interface SttUtterance {
 
 interface SttProvider {
   name: string;
-  transcribe(audio: ArrayBuffer, mime: string): Promise<SttUtterance[]>;
+  transcribe(audio: ArrayBuffer, mime: string, context?: string): Promise<SttUtterance[]>;
 }
 
 const deepgram = (key: string): SttProvider => ({
@@ -60,7 +60,7 @@ const deepgram = (key: string): SttProvider => ({
 /** Workers AI necesita el audio en base64 dentro de un JSON. */
 const cloudflare = (accountId: string, token: string): SttProvider => ({
   name: "cloudflare",
-  async transcribe(audio) {
+  async transcribe(audio, _mime, context) {
     const model = process.env.CLOUDFLARE_STT_MODEL ?? "@cf/openai/whisper-large-v3-turbo";
     const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`, {
       method: "POST",
@@ -68,8 +68,9 @@ const cloudflare = (accountId: string, token: string): SttProvider => ({
       body: JSON.stringify({
         audio: Buffer.from(audio).toString("base64"),
         language: process.env.STT_LANGUAGE ?? "es",
-        // Contexto para que acierte términos médicos y el voseo.
-        initial_prompt: "Consulta médica en español rioplatense entre un profesional de la salud y su paciente.",
+        // Contexto para que acierte términos médicos, nombres de remedios y el voseo, y para que
+        // el tramo siga con coherencia el anterior.
+        initial_prompt: context ?? BASE_PROMPT,
         vad_filter: true,
       }),
     });
@@ -103,8 +104,26 @@ export const sttConfigured = (): boolean => provider() !== null;
 /** Tope por tramo: la UI corta cada ~1 min (a 32 kbps son ~250 KB); esto deja margen de sobra. */
 export const MAX_CHUNK_BYTES = 3_500_000;
 
-export async function transcribeChunk(audio: ArrayBuffer, mime: string): Promise<SttUtterance[]> {
+const BASE_PROMPT =
+  "Consulta médica en español rioplatense entre un profesional de la salud y su paciente. " +
+  "Vocabulario: presión arterial, frecuencia cardíaca, saturación, glucemia, hemoglobina glicosilada, " +
+  "electrocardiograma, ecografía, radiografía, hemograma, miligramos, comprimidos, cada ocho horas.";
+
+/**
+ * Pista para Whisper (máx. ~220 tokens): vocabulario médico, los remedios y alergias del paciente
+ * (los nombres de remedios son lo que más erra) y el final del tramo anterior para dar continuidad.
+ */
+export function sttContext(args: { medications?: string[]; allergies?: string[]; previousText?: string }): string {
+  const parts = [BASE_PROMPT];
+  if (args.medications?.length) parts.push(`Medicación del paciente: ${args.medications.join(", ")}.`);
+  if (args.allergies?.length) parts.push(`Alergias: ${args.allergies.join(", ")}.`);
+  let out = parts.join(" ").slice(0, 600);
+  if (args.previousText) out += ` ${args.previousText.slice(-300)}`;
+  return out;
+}
+
+export async function transcribeChunk(audio: ArrayBuffer, mime: string, context?: string): Promise<SttUtterance[]> {
   const p = provider();
   if (!p) throw new Error("La transcripción en el servidor no está configurada.");
-  return p.transcribe(audio, mime);
+  return p.transcribe(audio, mime, context);
 }

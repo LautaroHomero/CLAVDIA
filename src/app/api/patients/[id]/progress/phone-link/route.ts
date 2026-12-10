@@ -1,10 +1,10 @@
 import { actorFromRequest } from "@/lib/auth/actor";
 import { signLink, linkUrl } from "@/lib/auth/action-link";
-import { findOpenCase, latestReferencePhoto, openConsultationId } from "@/lib/db/progress-repo";
+import { findOpenCase, latestReferencePhoto } from "@/lib/db/progress-repo";
 import { patientInOrg } from "@/lib/db/repo";
 import { realNowIso } from "@/lib/domain/clock";
 import { parseUploadMeta } from "@/lib/domain/progress";
-import { ensureConsent } from "@/lib/domain/progress-upload";
+import { ensureConsent, resolveConsultation } from "@/lib/domain/progress-upload";
 
 /** Cuánto vive el QR: lo justo para una sesión de fotos. */
 const TTL_MS = 20 * 60_000;
@@ -32,6 +32,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const consent = await ensureConsent(who, m.consent, now, req);
   if (!consent.ok) return Response.json({ error: consent.error, code: consent.code }, { status: consent.status });
 
+  const consultationId = await resolveConsultation(who, m.consultationId);
+  if (consultationId === false) return Response.json({ error: "Esa consulta no es de este paciente." }, { status: 400 });
   const caseId = await findOpenCase(org.id, id, org.providerId, m.treatment);
   const ref = caseId ? await latestReferencePhoto(caseId, m.angle) : null;
   const exp = Date.now() + TTL_MS;
@@ -47,7 +49,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     s: m.stage,
     d: m.takenOn,
     vis: m.visibleToPatient,
-    c: (await openConsultationId(id, org.id, org.providerId)) ?? undefined,
+    c: consultationId ?? undefined,
     r: ref ?? undefined,
     exp,
   });

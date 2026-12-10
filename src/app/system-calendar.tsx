@@ -101,7 +101,8 @@ export function MonthCalendar({
   onDone: (msg: string) => void;
 }) {
   const today = localToday();
-  const [view, setView] = useState<"week" | "day" | "month">("week");
+  // En el celular la agenda arranca en el día (con la semana arriba): la grilla de 7 columnas no entra.
+  const [view, setView] = useState<"week" | "day" | "month">(() => (typeof window !== "undefined" && window.innerWidth < 768 ? "day" : "week"));
   const [date, setDate] = useState(today);
   const [grid, setGrid] = useState<GridResp | null>(null);
   const [day, setDay] = useState<DayResp | null>(null);
@@ -321,7 +322,7 @@ export function MonthCalendar({
         <div className="flex flex-wrap items-center gap-2">
           <button className={navBtn} onClick={() => shift(-1)} aria-label={view === "day" ? "Día anterior" : view === "week" ? "Semana anterior" : "Mes anterior"}>‹</button>
           <button className={navBtn} onClick={() => shift(1)} aria-label={view === "day" ? "Día siguiente" : view === "week" ? "Semana siguiente" : "Mes siguiente"}>›</button>
-          <span className="ml-1 font-display text-[20px] font-medium tracking-[-.01em] text-ink">
+          <span className="ml-1 font-display text-[20px] font-medium tracking-[-.01em] text-ink max-md:order-first max-md:ml-0 max-md:w-full">
             {view === "day"
               ? dayLong(date)
               : view === "week"
@@ -338,7 +339,7 @@ export function MonthCalendar({
               <button
                 key={v}
                 onClick={() => setView(v)}
-                className={`touch-lg rounded-md px-3 py-1 text-[12px] font-semibold transition-colors ${
+                className={`touch-lg rounded-md px-3 py-1 text-[12px] font-semibold transition-colors ${v === "week" ? "max-md:hidden! " : ""}${
                   view === v ? "bg-ink text-bg" : "text-muted hover:text-ink"
                 }`}
               >

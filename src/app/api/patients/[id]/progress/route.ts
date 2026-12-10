@@ -1,6 +1,6 @@
 import { audit } from "@/lib/audit";
 import { actorFromRequest } from "@/lib/auth/actor";
-import { listActiveShares, listAssessments, listMeasurements, listProgressPhotos } from "@/lib/db/progress-repo";
+import { hasPhotoConsent, listActiveShares, listAssessments, listMeasurements, listProgressPhotos } from "@/lib/db/progress-repo";
 import { patientInOrg } from "@/lib/db/repo";
 import { shareUrl } from "@/lib/share-url";
 import { realNowIso } from "@/lib/domain/clock";
@@ -27,14 +27,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const a = await authorize(req, ctx);
   if (a.error) return a.error;
   const now = realNowIso();
-  const [photos, measurements, assessments, shares] = await Promise.all([
+  const [photos, measurements, assessments, shares, hasConsent] = await Promise.all([
     listProgressPhotos(a.patientId, a.org.id, a.org.providerId),
     listMeasurements(a.patientId, a.org.id, a.org.providerId),
     listAssessments(a.patientId, a.org.id, a.org.providerId),
     listActiveShares(a.patientId, a.org.id, a.org.providerId, now),
+    hasPhotoConsent(a.patientId, a.org.id),
   ]);
   await audit({ action: "patient.read", actor: a.actor, resourceType: "progress", resourceId: a.patientId, patientId: a.patientId, req });
-  return Response.json({ ok: true, photos,
+  return Response.json({ ok: true, photos, hasConsent,
     measurements,
     assessments,
     shares: shares.map((x) => ({ id: x.id, caseId: x.caseId, photoIds: x.photoIds, expiresAt: x.expiresAt, createdAt: x.createdAt, viewCount: x.viewCount, url: shareUrl(x, req) })),

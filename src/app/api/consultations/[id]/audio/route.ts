@@ -1,8 +1,8 @@
 import { audit } from "@/lib/audit";
 import { actorFromRequest } from "@/lib/auth/actor";
-import { appendConsultationTranscript, type TranscriptSegment } from "@/lib/db/repo";
+import { appendConsultationTranscript, getPatient, type TranscriptSegment } from "@/lib/db/repo";
 import { ownConsultation } from "@/lib/domain/consultation";
-import { MAX_CHUNK_BYTES, sttConfigured, transcribeChunk } from "@/lib/stt";
+import { MAX_CHUNK_BYTES, sttConfigured, sttContext, transcribeChunk } from "@/lib/stt";
 
 export const maxDuration = 60;
 
@@ -34,7 +34,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   let utterances;
   try {
-    utterances = await transcribeChunk(audio, req.headers.get("content-type") ?? mime);
+    const patient = await getPatient(own.c.patientId);
+    const context = sttContext({
+      medications: patient?.medications.map((m) => m.name),
+      allergies: patient?.allergies,
+      previousText: own.c.transcript.map((s) => s.text).join(" "),
+    });
+    utterances = await transcribeChunk(audio, req.headers.get("content-type") ?? mime, context);
   } catch (err) {
     console.error("[consulta] stt error:", err);
     return Response.json({ error: "No se pudo transcribir este tramo." }, { status: 502 });

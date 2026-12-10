@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * Cada tramo es un archivo de audio completo (se reinicia el MediaRecorder), así el servidor lo
  * transcribe solo y el texto va apareciendo mientras la consulta sigue. Se corta en el primer
  * silencio después de MIN_CHUNK_MS (para no partir una frase), o sí o sí a MAX_CHUNK_MS.
- * A 32 kbps un tramo de 70 s pesa ~280 KB: entra holgado en el límite de una función serverless.
+ * A 64 kbps un tramo de 70 s pesa ~560 KB: entra holgado en el límite de una función serverless.
  *
  * Ahorro: mientras nadie habla (más de PAUSE_AFTER_MS de silencio) el MediaRecorder se pausa, así
  * los silencios y el examen físico callado no se mandan ni se pagan (~30 % menos audio). Al volver
@@ -21,10 +21,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const MIN_CHUNK_MS = 25_000;
 const MAX_CHUNK_MS = 70_000;
 const SILENCE_RMS = 0.012;
+/** Umbral para pausar: más bajo que el de cortar tramos, para no perder una voz baja o lejana. */
+const PAUSE_RMS = 0.005;
 const SILENCE_HOLD_MS = 450;
-const PAUSE_AFTER_MS = 1_200;
+const PAUSE_AFTER_MS = 2_500;
 const MIN_VOICED_MS = 600;
-const TICK_MS = 100;
+const TICK_MS = 50;
 const RETRIES = 3;
 
 const MIMES = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"];
@@ -95,7 +97,7 @@ export function useChunkedRecorder({
       const seg = { ms: 0 };
       voicedRef.current = seg;
       const mimeType = pickMime();
-      const rec = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32_000 });
+      const rec = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64_000 });
       const parts: Blob[] = [];
       rec.ondataavailable = (e) => {
         if (e.data.size) parts.push(e.data);
@@ -126,7 +128,10 @@ export function useChunkedRecorder({
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+        // Para reconocimiento de voz conviene el audio lo más crudo posible: la supresión de ruido
+        // del navegador "come" consonantes y la voz del paciente (más lejos del micrófono).
+        // La ganancia automática sí ayuda a nivelar las dos voces.
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true, channelCount: 1 },
       });
     } catch {
       setError("No hay permiso para usar el micrófono.");
@@ -144,6 +149,7 @@ export function useChunkedRecorder({
 
     let segStart = startSegment(stream);
     let quietSince = 0;
+    let silentSince = 0;
     timerRef.current = setInterval(() => {
       analyser.getFloatTimeDomainData(buf);
       let sum = 0;
@@ -151,11 +157,14 @@ export function useChunkedRecorder({
       const quiet = Math.sqrt(sum / buf.length) < SILENCE_RMS;
       const now = Date.now();
       quietSince = quiet ? quietSince || now : 0;
+      const rms = Math.sqrt(sum / buf.length);
+      const silent = rms < PAUSE_RMS;
+      silentSince = silent ? silentSince || now : 0;
       const rec = recRef.current;
       if (!quiet) voicedRef.current.ms += TICK_MS;
-      // Pausa en los silencios largos; se reanuda apenas vuelve la voz.
-      if (rec?.state === "recording" && quiet && now - quietSince >= PAUSE_AFTER_MS) rec.pause();
-      else if (rec?.state === "paused" && !quiet) rec.resume();
+      // Pausa solo en silencios largos de verdad; se reanuda con cualquier sonido.
+      if (rec?.state === "recording" && silent && now - silentSince >= PAUSE_AFTER_MS) rec.pause();
+      else if (rec?.state === "paused" && !silent) rec.resume();
       const age = now - segStart;
       const atPause = quiet && now - quietSince >= SILENCE_HOLD_MS;
       if ((age >= MIN_CHUNK_MS && atPause) || age >= MAX_CHUNK_MS) {

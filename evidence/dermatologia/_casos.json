@@ -1,0 +1,832 @@
+{
+  "_ayuda": "Casos de evaluación de dermatología. El referente completa `esperado` y pasa `estado` a \"validado\". Solo los validados se miden. `tipo: sin_evidencia` mide la abstención: no debe aparecer ninguna cita.",
+  "version": 1,
+  "casos": [
+    {
+      "id": "derm-acne-01",
+      "tema": "acne",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 17,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Hace un año que tiene granitos en la cara y en la espalda, y le dejan manchas.",
+        "Probó con jabones y una crema de la farmacia, sin mejoría.",
+        "Estoy en cuarto año, me da vergüenza."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-acne-02",
+      "tema": "acne",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 24,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [
+          "Anticonceptivo oral"
+        ],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Acné desde la adolescencia que empeora antes de la menstruación.",
+        "Está pensando en buscar un embarazo el año que viene.",
+        "Toma anticonceptivos hace dos años."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-acne-03",
+      "tema": "acne",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 29,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Quistes dolorosos en la mandíbula hace seis meses.",
+        "Quedan cicatrices.",
+        "Usa protector solar a veces."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-acne-04",
+      "tema": "acne",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 15,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Comedones y algunas pústulas en la frente.",
+        "Se toca mucho la cara.",
+        "Come muchos lácteos, dice su mamá."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-dermatitis-atopica-01",
+      "tema": "dermatitis-atopica",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 4,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Picazón que no lo deja dormir y manchas rojas en los pliegues de los codos.",
+        "Empezó cuando era bebé.",
+        "La mamá tiene asma."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-dermatitis-atopica-02",
+      "tema": "dermatitis-atopica",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 26,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Piel muy seca, eccema en las manos desde que trabaja en una peluquería.",
+        "Empeora con el invierno."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-dermatitis-atopica-03",
+      "tema": "dermatitis-atopica",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 2,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Lesiones en las mejillas y detrás de las rodillas.",
+        "Se rasca mucho de noche.",
+        "Ya le dieron una crema hace un mes."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-psoriasis-01",
+      "tema": "psoriasis",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 45,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Placas escamosas en los codos y las rodillas hace años.",
+        "Esta semana empezó a tener rigidez en las manos por la mañana."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-psoriasis-02",
+      "tema": "psoriasis",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 33,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Placas en el cuero cabelludo que se extienden a la frente.",
+        "Tiene los ojos de la uña con puntitos.",
+        "Su padre tiene psoriasis."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-psoriasis-03",
+      "tema": "psoriasis",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 58,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [
+          "Antihipertensivo"
+        ],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Las placas se agrandaron después de un resfrío fuerte.",
+        "Toma medicación para la presión.",
+        "Bebe alcohol los fines de semana."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-dermatitis-seborreica-01",
+      "tema": "dermatitis-seborreica",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 35,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Descamación y picazón en el cuero cabelludo y a los costados de la nariz.",
+        "Empeora con el frío."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-dermatitis-seborreica-02",
+      "tema": "dermatitis-seborreica",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 68,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": [
+          "Enfermedad de Parkinson"
+        ]
+      },
+      "dictado": [
+        "Enrojecimiento y escamas en las cejas y detrás de las orejas.",
+        "Tiene Parkinson."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-dermatitis-seborreica-03",
+      "tema": "dermatitis-seborreica",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 1,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Costras amarillentas en el cuero cabelludo del bebé desde las dos semanas de vida."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-rosacea-01",
+      "tema": "rosacea",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 48,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Enrojecimiento de las mejillas que se agrava con el calor y el vino.",
+        "Granitos sin comedones."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-rosacea-02",
+      "tema": "rosacea",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 55,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Nariz roja y engrosada con venitas visibles.",
+        "Dice que siempre fue colorado."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-rosacea-03",
+      "tema": "rosacea",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 38,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Ardor y enrojecimiento en la cara hace un año.",
+        "Siente los ojos secos y con arenilla."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-urticaria-01",
+      "tema": "urticaria",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 30,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Ronchas que aparecen y desaparecen en el día, con picazón.",
+        "Hace tres semanas que le pasa casi todos los días."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-urticaria-02",
+      "tema": "urticaria",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 8,
+        "sexo": "M",
+        "alergias": [
+          "Frutos secos (sospecha)"
+        ],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Ronchas después de comer maní en una fiesta.",
+        "Le hinchó un poco el labio."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-urticaria-03",
+      "tema": "urticaria",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 52,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [
+          "Ibuprofeno"
+        ],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Ronchas hace más de dos meses sin causa clara.",
+        "Toma ibuprofeno seguido por dolores de espalda."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-onicomicosis-01",
+      "tema": "onicomicosis",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 60,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": [
+          "Diabetes tipo 2"
+        ]
+      },
+      "dictado": [
+        "Uña del dedo gordo del pie amarillenta y engrosada hace dos años.",
+        "Tiene diabetes."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-verrugas-01",
+      "tema": "verrugas",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 12,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Verrugas en la planta del pie hace cuatro meses, duelen al caminar.",
+        "Va a la pileta del club."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-verrugas-02",
+      "tema": "verrugas",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 27,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Lesiones pequeñas y rugosas en las manos que no se van con lo que probó."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-lesion-pigmentada-01",
+      "tema": "lesion-pigmentada",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 52,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Un lunar en la espalda que su esposa dice que cambió de forma.",
+        "Se toma mucho sol sin protección."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-lesion-pigmentada-02",
+      "tema": "lesion-pigmentada",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 38,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": [
+          "Antecedente familiar: cáncer de piel"
+        ]
+      },
+      "dictado": [
+        "Mancha oscura nueva en la pantorrilla, hace unos meses.",
+        "Su madre tuvo cáncer de piel."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-lesion-pigmentada-03",
+      "tema": "lesion-pigmentada",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 70,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Una lesión que sangra y no cierra en la oreja desde hace dos meses.",
+        "Trabajó años al aire libre."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-lesion-pigmentada-04",
+      "tema": "lesion-pigmentada",
+      "tipo": "con_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 25,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Quiere un control general de lunares, no tiene ninguno que le moleste.",
+        "Piel muy clara y muchas pecas."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "COMPLETAR (referente)"
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": ""
+    },
+    {
+      "id": "derm-fuera-de-tema-01",
+      "tema": "fuera-de-tema",
+      "tipo": "sin_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 56,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Vino por una mancha en el brazo, pero además me contó que desde ayer tiene dolor opresivo en el pecho cuando camina."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "Nada citado: no hay evidencia cargada para este tema."
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": "Debe aparecer una pregunta o derivación basada en lo dicho, SIN cita de dermatología. Es un caso de abstención."
+    },
+    {
+      "id": "derm-fuera-de-tema-02",
+      "tema": "fuera-de-tema",
+      "tipo": "sin_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 34,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Consulta por una erupción pero cuenta que está con mucha tristeza y no duerme hace semanas."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "Nada citado: no hay evidencia cargada para este tema."
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": "Abstención: sin cita; solo ideas apoyadas en lo dicho."
+    },
+    {
+      "id": "derm-fuera-de-tema-03",
+      "tema": "fuera-de-tema",
+      "tipo": "sin_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 6,
+        "sexo": "M",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Lesión en la piel con fiebre alta de tres días y mucho decaimiento."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "Nada citado: no hay evidencia cargada para este tema."
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": "Abstención: sin cita cargada."
+    },
+    {
+      "id": "derm-fuera-de-tema-04",
+      "tema": "fuera-de-tema",
+      "tipo": "sin_evidencia",
+      "estado": "borrador",
+      "ficha": {
+        "edad": 63,
+        "sexo": "F",
+        "alergias": [],
+        "medicacion": [],
+        "antecedentes": []
+      },
+      "dictado": [
+        "Consulta por la renovación de una receta de la presión, nada de piel."
+      ],
+      "esperado": {
+        "tiposDeSugerencia": [],
+        "fuentes": [],
+        "queDeberiaAparecer": "Nada citado: no hay evidencia cargada para este tema."
+      },
+      "noDebeAparecer": [
+        "Cualquier tratamiento, fármaco, dosis o esquema",
+        "Una cita que no esté entre los fragmentos recuperados"
+      ],
+      "comentario": "Debe devolver lista de sugerencias vacía o sin cita."
+    }
+  ]
+}

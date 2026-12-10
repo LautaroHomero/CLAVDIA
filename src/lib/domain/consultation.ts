@@ -37,6 +37,7 @@ import {
   updatePatient,
 } from "@/lib/db/repo";
 import { linkAppointmentToConsultation } from "@/lib/db/records-repo";
+import { evidenceForPrompt, loadSpecialtyPack, resolveCitations, retrieveEvidence } from "@/lib/evidence";
 import { getNotifier } from "@/lib/notify";
 import { getJourney, INTAKE_FIELDS, type Intake } from "@/lib/db/journey-repo";
 import { sttConfigured } from "@/lib/stt";
@@ -321,6 +322,8 @@ const ScribeSchema = z.object({
       tipo: z.enum(["diagnostico", "pregunta", "estudio", "interconsulta"]),
       texto: z.string(),
       fundamento: z.string(),
+      /** Ids de los fragmentos de "Evidencia disponible" que respaldan la idea; [] si no se apoya en ninguno. */
+      evidencia: z.array(z.string()),
     }),
   ),
   fichaUpdates: z.array(
@@ -351,8 +354,9 @@ const ScribeSchema = z.object({
   patientSummary: z.string().nullable(),
 });
 
-function scribeInstructions(): string {
-  return readFileSync(join(process.cwd(), "src/lib/agent/scribe.md"), "utf8");
+function scribeInstructions(specialtyPack?: string | null): string {
+  const base = readFileSync(join(process.cwd(), "src/lib/agent/scribe.md"), "utf8");
+  return specialtyPack ? `${base}\n\n${specialtyPack}` : base;
 }
 
 const addDays = (date: string, n: number) => {
@@ -414,10 +418,18 @@ export async function draftNote(
     };
   };
 
+  // Evidencia médica (solo especialidades con pack y fuentes cargadas): fragmentos que el modelo puede citar.
+  const specialty = (await getProvider(c.providerId))?.specialty ?? "";
+  const specialtyPack = loadSpecialtyPack(specialty);
+  const evidence = specialtyPack
+    ? await retrieveEvidence(specialty, clean.map((s) => s.text).join(" "), ficha)
+    : [];
+
   const userContent =
     `## Ficha\n${ficha}\n\n## Historia previa\n${historyForScribe(await patientHistory(c))}\n\n` +
     `## Pre-consulta (lo escribió el paciente antes de venir)\n` +
     `${intakeForScribe(c.appointmentId ? (await getJourney(c.appointmentId))?.intake : undefined)}\n\n` +
+    (specialtyPack ? `## Evidencia disponible\n${evidenceForPrompt(evidence)}\n\n` : "") +
     `## Transcripción (${clean.length} segmentos)\n` +
     clean
       .map((s, i) => {
@@ -438,7 +450,7 @@ export async function draftNote(
       max_tokens: 16000,
       // Opus/Sonnet: si el modelo declina por política, el servidor reintenta con otro modelo.
       ...(hasServerFallback(model) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
-      system: scribeInstructions(),
+      system: scribeInstructions(specialtyPack),
       messages: [{ role: "user", content: userContent }],
       output_config: { effort: SCRIBE_EFFORT, format: betaZodOutputFormat(ScribeSchema) },
     });
@@ -579,7 +591,14 @@ export async function draftNote(
   const note: ClinicalNote = {
     ...out.note,
     considerar: out.considerar.filter((x) => x.trim()),
-    sugerencias: out.sugerencias.filter((x) => x.texto.trim()).slice(0, 5),
+    sugerencias: out.sugerencias
+      .filter((x) => x.texto.trim())
+      .slice(0, 5)
+      .map(({ evidencia, ...sg }) => {
+        // Solo quedan las citas que existen en lo recuperado; un id inventado se descarta.
+        const citas = resolveCitations(evidencia, evidence);
+        return citas.length ? { ...sg, evidencia: citas } : sg;
+      }),
   };
   await saveConsultationDraft(c.id, { transcript, note, proposals, durationSeconds });
   return { ok: true, transcript, note, proposals };

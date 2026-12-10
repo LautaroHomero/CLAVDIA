@@ -70,12 +70,14 @@ export function HoyView({
   refreshApprovals,
   onOpenConsulta,
   onOpenFicha,
+  onNewAppointment,
 }: {
   actor: Actor;
   approvals: ApprovalsData | null;
   refreshApprovals: () => void;
   onOpenConsulta: (appointmentId: string) => void;
   onOpenFicha: (patientId: string) => void;
+  onNewAppointment?: () => void;
 }) {
   return actor.role === "medico" ? (
     <MedicoHoy
@@ -86,7 +88,7 @@ export function HoyView({
       onOpenFicha={onOpenFicha}
     />
   ) : (
-    <RecepcionHoy actor={actor} approvals={approvals} refresh={refreshApprovals} />
+    <RecepcionHoy approvals={approvals} refresh={refreshApprovals} onNew={onNewAppointment} />
   );
 }
 
@@ -95,13 +97,13 @@ export function HoyView({
 // ---------------------------------------------------------------------------
 
 function RecepcionHoy({
-  actor,
   approvals,
   refresh,
+  onNew,
 }: {
-  actor: Actor;
   approvals: ApprovalsData | null;
   refresh: () => void;
+  onNew?: () => void;
 }) {
   const [today, reloadToday] = usePoll<TodayData>("/api/today", 6000);
   const [flowError, setFlowError] = useState("");
@@ -115,9 +117,14 @@ function RecepcionHoy({
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_400px] lg:overflow-hidden">
       <section className="flex flex-col px-6 py-7 sm:px-10 lg:min-h-0 lg:overflow-y-auto">
-        <h1 className="font-display text-[26px] font-medium tracking-[-.01em]" suppressHydrationWarning>
-          {greeting()}, {firstName(actor.name)}
-        </h1>
+        <div className="flex items-start justify-between gap-3">
+          <h1 className="font-display text-[26px] font-medium tracking-[-.01em]">Hoy</h1>
+          {onNew && (
+            <button onClick={onNew} className={`${BTN_PRIMARY} h-9`}>
+              Nuevo turno
+            </button>
+          )}
+        </div>
         <p className="mt-1.5 text-[14px] text-neutral-400">
           {items.length === 0
             ? "Hoy no hay turnos cargados. ¿Querés agendar algo?"

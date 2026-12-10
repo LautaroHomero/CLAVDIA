@@ -20,6 +20,7 @@ import { PatientPicker, type PatientHit, BTN, FIELD } from "../system-shared";
 import { BTN_GHOST, BTN_PRIMARY, Caret, FadeRule, firstName, greeting, initials, Pulse, Spinner } from "../ui";
 import { useMicLevel, useSpeechRecognition } from "../use-speech";
 import { recorderSupported, useChunkedRecorder } from "../use-recorder";
+import { ConsultaPhotos } from "./consulta-photos";
 
 /*
  * 1c · Consulta con dictado.
@@ -532,6 +533,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
           <span className="hidden text-[12.5px] text-neutral-400 lg:inline">{p.medications.join(" · ")}</span>
         )}
         <span className="flex-1" />
+        {p && actor.role === "medico" && <ConsultaPhotos patientId={p.id} consultationId={c.id} readOnly={phase === "signed"} />}
         {view.appointment && (
           <span className="text-[12.5px] text-neutral-400">
             Turno {view.appointment.time}
@@ -740,6 +742,21 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
                       {sg.texto}
                     </span>
                     <span className="text-[12px] leading-[1.45] text-neutral-500">{sg.fundamento}</span>
+                    {sg.evidencia?.map((ev) => (
+                      <span key={ev.chunkId} className="text-[11.5px] leading-[1.45] text-neutral-500">
+                        Evidencia:{" "}
+                        {ev.url ? (
+                          <a href={ev.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                            {ev.publisher} {ev.year}
+                          </a>
+                        ) : (
+                          <>{ev.publisher} {ev.year}</>
+                        )}
+                        {ev.grade ? ` · nivel ${ev.grade}` : ""}
+                        {ev.locator ? ` · ${ev.locator}` : ""}
+                        {ev.stale ? " · revisión vencida" : ""}
+                      </span>
+                    ))}
                   </div>
                 ))}
                 <span className="text-[11.5px] text-neutral-500">Son ideas, no indicaciones. No van en la nota ni las ve el paciente.</span>

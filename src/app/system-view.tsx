@@ -101,7 +101,8 @@ export function SystemView({
     const restore = () => {
       try {
         const v = localStorage.getItem(STAFF_VIEW_KEY);
-        if (v === "calendario" || v === "lista") setAgendaMode(v);
+        // En el celular la agenda siempre arranca en el calendario; se puede pasar a la lista con el selector.
+        if (window.innerWidth >= 768 && (v === "calendario" || v === "lista")) setAgendaMode(v);
       } catch {
         /* ignore */
       }
@@ -237,7 +238,7 @@ export function SystemView({
       className={`grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] ${sidePanel ? "lg:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
     >
       <main className="flex min-h-0 min-w-0 flex-col">
-        <header className="flex shrink-0 flex-wrap items-end gap-3.5 px-7 pb-2 pt-7 sm:px-10">
+        <header className="flex shrink-0 flex-wrap items-end gap-3.5 px-4 pb-2 pt-6 sm:px-10 sm:pt-7">
           <div className="flex min-w-0 flex-col">
             <h2 className="font-display text-[26px] font-medium leading-tight tracking-[-.01em]">
               {section === "pacientes" ? "Pacientes" : "Agenda"}
@@ -270,7 +271,7 @@ export function SystemView({
           </p>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6 sm:px-10">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-10 sm:py-6">
           {!data ? (
             <p className="text-[13px] text-muted">Cargando…</p>
           ) : data.role === "staff" && staffView === "calendario" ? (
