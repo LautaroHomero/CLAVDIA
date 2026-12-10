@@ -55,7 +55,7 @@ flowchart LR
 
   subgraph Externos
     LLM[Anthropic API<br/>Claude]
-    DB[(Postgres<br/>Supabase)]
+    DB[(Postgres<br/>Neon us-east-1)]
     MAIL[Resend email]
     SMS[Twilio SMS / WhatsApp]
     PUSH[Web Push<br/>VAPID]
@@ -154,8 +154,8 @@ perezosa al leer la agenda.
 
 ## 5. Modelo de datos
 
-Postgres en Supabase, un proyecto por entorno. Migraciones versionadas (`NNNN_*.sql`), aplicadas con
-`npm run db:migrate` por el pooler de sesión.
+Postgres en Neon (`aws-us-east-1`, junto a Vercel `iad1`), un branch por entorno. Migraciones versionadas (`NNNN_*.sql`), aplicadas con
+`npm run db:migrate` por la conexión directa.
 
 ```mermaid
 erDiagram
@@ -229,15 +229,15 @@ Autenticación: PIN de 4 dígitos con scrypt + salt; recuperación con código d
 
 ```mermaid
 flowchart LR
-  DEV[Local<br/>npm run dev] --> SBD[(Supabase clavdia-dev)]
-  TEST[Test] --> SBT[(Supabase clavdia-test)]
-  PROD[Vercel prod] --> SBP[(Supabase prod)]
+  DEV[Local<br/>npm run dev] --> SBD[(Neon branch dev)]
+  TEST[Test] --> SBT[(Neon branch test)]
+  PROD[Vercel prod iad1] --> SBP[(Neon branch main)]
 ```
 
 - El código no conoce el entorno: solo cambia `DATABASE_URL` y `DATABASE_URL_DIRECT`.
-- Usar **pooler** (6543 transacción en runtime, 5432 sesión para migrar). La conexión directa es IPv6-only.
+- Runtime por el **pooler** (host `-pooler`, modo transacción, `prepare: false`); migraciones por la conexión directa.
 - `outputFileTracingIncludes` empaqueta los `.md` del agente en el bundle serverless.
-- **Hoy:** los proyectos Supabase `clavdia-dev` y `clavdia-test` están pausados por inactividad (free tier).
+- Dev y test escalan a cero solos tras 5 min sin uso y vuelven en < 1 s (no se pausan).
 
 ## 9. Trade-offs principales
 
@@ -264,7 +264,7 @@ flowchart LR
 5. **Autenticación débil para producción.** PIN de 4 dígitos sin rate-limit por IP ni MFA; el reclamo
    de ficha por email + teléfono no verifica el canal.
 6. **Fechas como `TEXT`.** Migrar a `timestamptz` evita bugs de zona horaria.
-7. **Free tier de Supabase** se pausa por inactividad: no apto para prod.
+7. **Prod en Neon Launch** solo tiene 7 días de restore: pasar a Scale (30 días) antes de datos reales.
 8. **Reloj simulado** en la jornada del médico; en prod, workflow con `sleep()` y detección real de demoras.
 9. **Contabilidad de tokens solo a `console.info`:** falta métrica agregada y límites por consultorio.
 10. **Migraciones con número repetido** (`0006_consultations` y `0006_org_whatsapp`): conviene un
@@ -274,7 +274,7 @@ flowchart LR
 
 | Etapa | Foco |
 | --- | --- |
-| Ahora | Reactivar Supabase, tests de `scheduling.ts`, política de aprobación en servidor |
+| Ahora | Migrar a Neon, tests de `scheduling.ts`, política de aprobación en servidor |
 | Siguiente | RLS, rate-limit, auditoría de accesos, métricas de tokens por consultorio |
 | Después | Reloj real y cierre de día con workflow, WhatsApp como canal principal, facturación electrónica |
 | Escala | Pooler y réplicas de lectura, cola para notificaciones, particionado de `appointments` por fecha |
