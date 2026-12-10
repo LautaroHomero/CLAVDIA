@@ -93,7 +93,9 @@ export async function POST(req: Request) {
     claims.role = chosen.role;
   }
 
-  const actor = await hydrateActor(claims);
+  // La sesión recién emitida no está revocada: `iat` va ahora (signSession lo fija igual) para que
+  // `sessions_valid_after` de un cambio de PIN anterior no deje `actor` en null en la respuesta.
+  const actor = await hydrateActor({ ...claims, iat: Date.now() });
   const token = signSession(claims);
   if (mobile) return Response.json({ ok: true, actor, token });
   return Response.json({ ok: true, actor }, { headers: { "Set-Cookie": sessionSetCookie(token) } });

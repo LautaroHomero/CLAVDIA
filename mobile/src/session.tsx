@@ -4,6 +4,7 @@
 import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, setToken, setUnauthorizedHandler } from "./api";
+import { clearMedReminders } from "./med-reminders";
 import { registerForPush, unregisterPush } from "./notifications";
 import type { Actor, LoginResponse, Role } from "./types";
 
@@ -78,6 +79,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await unregisterPush();
+    await clearMedReminders();
     await clear();
   }, [clear]);
 
