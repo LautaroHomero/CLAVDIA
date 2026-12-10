@@ -108,18 +108,16 @@ Problemas de forma que el parser tiene que tolerar:
    nombre (sin depender del orden). Si un encabezado no matchea, el admin lo asigna a mano y el mapeo
    queda guardado.
 3. **Vista previa antes de grabar**, con cuatro grupos: *nuevos*, *ya existen en Klavdia* (mismo DNI),
-   *sin documento* y *con problemas* (filas rotas, nombre basura, documento inválido, DNI repetido en
+   *sin documento (no se importan)* y *con problemas* (filas rotas, nombre basura, documento inválido, DNI repetido en
    el archivo).
 4. **Dedupe por DNI**, nunca por email ni por nombre (§4.1 del README):
    - DNI nuevo → `createPatient` + vínculo con el consultorio.
    - DNI existente → **no se pisa la ficha global** (es de la persona y la comparten otros consultorios):
      se vincula al consultorio y solo se completan campos vacíos. Si nombre o nacimiento no coinciden,
      va a *con problemas* para que lo resuelva una persona.
-   - **Sin documento (18 %)**: no se pueden descartar, son casi 2.000 pacientes con historia. Propuesta:
-     se importan como **ficha del consultorio "a completar"** (`dni` vacío), visibles solo en ese
-     consultorio, **nunca** fusionadas automáticamente con una ficha global, y la ficha pide el DNI la
-     próxima vez que el paciente viene. Dentro del archivo se deduplican por apellido + nombres + nacimiento
-     + celular. Sin DNI no pueden tener usuario ni entrar a la app hasta completarlo.
+   - **Sin documento (18 %)**: **no se importan** (decidido por Lautaro, 2026-12-10). Se listan aparte
+     en un archivo descargable para que el consultorio los dé de alta a mano, con DNI, cuando el
+     paciente vuelva. Su HC en PDF queda pendiente hasta ese alta.
 5. Grabado idempotente: volver a subir el mismo archivo no duplica nada. Todo queda en `audit_log`.
 6. **No se crean usuarios ni se mandan mensajes** a los pacientes en la importación. La invitación a la
    app es un paso aparte y explícito del consultorio. Como hay emails compartidos por familias y
@@ -249,6 +247,4 @@ los carga o se los pedimos a Cormos), saldos y facturación, recetas emitidas.
 2. ¿Quién le escribe a Cormos, nosotros o el médico? (Pesa más si lo pide el médico como responsable.)
 3. Storage para los PDFs con la mudanza a Neon: ¿Cloudflare R2 (ya usamos Cloudflare para la
    transcripción) o S3?
-4. Pacientes sin documento (18 % del archivo real): ¿se importan como ficha "a completar" del
-   consultorio (propuesta) o se dejan afuera?
-5. ¿La HC importada se muestra al paciente en su app como las consultas nuevas, o solo al médico?
+4. ¿La HC importada se muestra al paciente en su app como las consultas nuevas, o solo al médico?
