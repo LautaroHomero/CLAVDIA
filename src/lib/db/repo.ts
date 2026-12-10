@@ -1641,13 +1641,14 @@ export async function createPrescriptionRequest(args: {
   decidedBy?: string;
   note?: string;
   consultationId?: string;
+  providerId?: string;
 }): Promise<PrescriptionRequest> {
   const id = uid("rx");
   const requestedAt = new Date().toISOString();
   const status = args.decision === "approved" ? "approved" : "denied";
   await getSql()`
-    INSERT INTO prescription_requests (id, organization_id, patient_id, medication, requested_at, status, decided_by, note, consultation_id)
-    VALUES (${id}, ${args.organizationId}, ${args.patientId}, ${args.medication}, ${requestedAt}, ${status}, ${args.decidedBy ?? null}, ${args.note ?? null}, ${args.consultationId ?? null})`;
+    INSERT INTO prescription_requests (id, organization_id, patient_id, medication, requested_at, status, decided_by, note, consultation_id, provider_id)
+    VALUES (${id}, ${args.organizationId}, ${args.patientId}, ${args.medication}, ${requestedAt}, ${status}, ${args.decidedBy ?? null}, ${args.note ?? null}, ${args.consultationId ?? null}, ${args.providerId ?? null})`;
   return {
     id,
     patientId: args.patientId,
@@ -1663,12 +1664,13 @@ export async function recordPatientMessage(
   orgId: string,
   patientId: string,
   body: string,
+  providerId?: string,
 ): Promise<PatientMessage> {
   const id = uid("msg");
   const sentAt = new Date().toISOString();
   await getSql()`
-    INSERT INTO patient_messages (id, organization_id, patient_id, body, sent_at)
-    VALUES (${id}, ${orgId}, ${patientId}, ${body}, ${sentAt})`;
+    INSERT INTO patient_messages (id, organization_id, patient_id, body, sent_at, provider_id)
+    VALUES (${id}, ${orgId}, ${patientId}, ${body}, ${sentAt}, ${providerId ?? null})`;
   return { id, patientId, body, sentAt };
 }
 

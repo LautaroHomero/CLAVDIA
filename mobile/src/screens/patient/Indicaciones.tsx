@@ -21,6 +21,18 @@ const EVERY = [
 ];
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** Indicaciones agrupadas por profesional (y consultorio); primero el que más recientemente te indicó algo. */
+function groupByProvider(items: Indication[]) {
+  const groups = new Map<string, { key: string; provider: string | null; organization: string; items: Indication[] }>();
+  for (const i of items) {
+    const key = `${i.provider ?? ""}|${i.organization}`;
+    const g = groups.get(key) ?? { key, provider: i.provider, organization: i.organization, items: [] };
+    g.items.push(i);
+    groups.set(key, g);
+  }
+  return [...groups.values()]; // `items` ya viene ordenado por fecha: el orden de inserción es el de recencia
+}
+
 /** Lo que tu profesional te dejó al cerrar la consulta. Las recetas se pueden convertir en recordatorios. */
 export function Indicaciones({
   data,
@@ -48,23 +60,30 @@ export function Indicaciones({
       {!!error && !data && <ErrorText>{error}</ErrorText>}
       {!data && !error && <Loading />}
       {data && data.length === 0 && <Empty>Todavía no tenés indicaciones.</Empty>}
-      {data?.map((i) => (
-        <Card key={`${i.kind}-${i.id}`}>
-          <Row style={{ justifyContent: "space-between" }}>
-            <T v="label">{KIND[i.kind]}</T>
-            <T v="small" muted>
-              {dateShort(i.date.slice(0, 10))}
-            </T>
-          </Row>
-          <T v="h2">{i.title}</T>
-          {!!i.body && <T v="body">{i.body}</T>}
-          {!!i.organization && (
-            <T v="small" muted>
-              {i.organization}
-            </T>
-          )}
-          {i.kind === "receta" && <MedReminderEditor indication={i} current={reminders[i.id]} onChanged={refresh} />}
-        </Card>
+      {groupByProvider(data ?? []).map((g) => (
+        <View key={g.key} style={{ gap: 10 }}>
+          <View style={{ marginTop: 8 }}>
+            <T v="h2">{g.provider ?? "Tu consultorio"}</T>
+            {!!g.organization && (
+              <T v="small" muted>
+                {g.organization}
+              </T>
+            )}
+          </View>
+          {g.items.map((i) => (
+            <Card key={`${i.kind}-${i.id}`}>
+              <Row style={{ justifyContent: "space-between" }}>
+                <T v="label">{KIND[i.kind]}</T>
+                <T v="small" muted>
+                  {dateShort(i.date.slice(0, 10))}
+                </T>
+              </Row>
+              <T v="h2">{i.title}</T>
+              {!!i.body && <T v="body">{i.body}</T>}
+              {i.kind === "receta" && <MedReminderEditor indication={i} current={reminders[i.id]} onChanged={refresh} />}
+            </Card>
+          ))}
+        </View>
       ))}
     </Screen>
   );

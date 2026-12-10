@@ -95,6 +95,7 @@ export interface Indication {
   id: string;
   kind: "mensaje" | "receta" | "orden" | "derivacion";
   date: string;
+  provider: string | null;
   title: string;
   body: string;
   organization: string;
