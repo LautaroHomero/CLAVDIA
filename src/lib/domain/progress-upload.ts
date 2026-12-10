@@ -3,6 +3,7 @@ import {
   MAX_PHOTO_BYTES,
   MAX_THUMB_BYTES,
   addPendingPhoto,
+  consultationBelongs,
   confirmPhotoUpload,
   findOrCreateCase,
   getPhotoOwner,
@@ -46,7 +47,8 @@ export async function prepareUpload(
   const consent = await ensureConsent(who, m.consent, now, req);
   if (!consent.ok) return consent;
 
-  const consultationId = m.consultationId ?? (await openConsultationId(who.patientId, who.organizationId, who.providerId));
+  const consultationId = await resolveConsultation(who, m.consultationId);
+  if (consultationId === false) return { ok: false, error: "Esa consulta no es de este paciente.", status: 400 };
   const caseId = await findOrCreateCase({
     organizationId: who.organizationId,
     patientId: who.patientId,
@@ -73,6 +75,15 @@ export async function prepareUpload(
   } catch {
     return { ok: false, error: "No se pudo preparar la subida. Probá de nuevo.", status: 502 };
   }
+}
+
+/**
+ * La consulta a la que se ata la foto: la que pidió el cliente (si es de este paciente y de este profesional), o la
+ * abierta del paciente. `false` si pidió una que no corresponde.
+ */
+export async function resolveConsultation(who: Uploader, requested: string | null): Promise<string | null | false> {
+  if (requested) return (await consultationBelongs(requested, who.patientId, who.organizationId, who.providerId)) ? requested : false;
+  return openConsultationId(who.patientId, who.organizationId, who.providerId);
 }
 
 /** Sin consentimiento clínico registrado no se carga la primera foto; si el profesional lo confirma ahora, se registra. */

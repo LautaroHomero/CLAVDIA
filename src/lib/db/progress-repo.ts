@@ -22,6 +22,8 @@ export const MAX_THUMB_BYTES = 200_000;
 export interface ProgressPhoto {
   id: string;
   caseId: string | null;
+  /** La consulta en la que se sacó, si se sacó durante una. */
+  consultationId: string | null;
   treatment: string;
   area: string;
   angle: Angle;
@@ -35,11 +37,12 @@ export interface ProgressPhoto {
   createdAt: string;
 }
 
-const COLS = `id, case_id, treatment, area, angle, stage, taken_on, session_on, note, width, height, visible_to_patient, created_at`;
+const COLS = `id, case_id, consultation_id, treatment, area, angle, stage, taken_on, session_on, note, width, height, visible_to_patient, created_at`;
 
 const toPhoto = (r: Row): ProgressPhoto => ({
   id: r.id as string,
   caseId: (r.case_id as string | null) ?? null,
+  consultationId: (r.consultation_id as string | null) ?? null,
   treatment: r.treatment as string,
   area: r.area as string,
   angle: r.angle as Angle,
@@ -479,4 +482,12 @@ export async function photosForShare(ids: string[]): Promise<{ id: string; treat
     WHERE id IN ${getSql()(ids)} AND deleted_at IS NULL AND uploaded_at IS NOT NULL
     ORDER BY taken_on, created_at`) as unknown as Row[];
   return rows.map((r) => ({ id: r.id as string, treatment: r.treatment as string, area: r.area as string, stage: r.stage as Stage, angle: r.angle as Angle, takenOn: r.taken_on as string }));
+}
+
+/** ¿Esta consulta es de este paciente, de este profesional y de este consultorio? Para no atar una foto a una consulta ajena. */
+export async function consultationBelongs(id: string, patientId: string, orgId: string, providerId: string): Promise<boolean> {
+  const rows = (await getSql()`
+    SELECT 1 FROM consultations
+    WHERE id = ${id} AND patient_id = ${patientId} AND organization_id = ${orgId} AND provider_id = ${providerId} LIMIT 1`) as unknown as Row[];
+  return rows.length > 0;
 }

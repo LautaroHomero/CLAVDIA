@@ -28,3 +28,23 @@ export async function putToBucket(uploads: { full: string; thumb: string }, full
   const [a, b] = await Promise.all([put(uploads.full, full), put(uploads.thumb, thumb)]);
   if (!a.ok || !b.ok) throw new Error("No se pudo subir la imagen. Probá de nuevo.");
 }
+
+/**
+ * Sube una foto de evolución completa: reduce en el navegador, pide la subida (con consentimiento y consulta), sube
+ * directo al bucket y confirma. Devuelve el id de la foto o lanza un Error con un mensaje para mostrar.
+ */
+export async function uploadPhoto(patientId: string, meta: Record<string, unknown>, file: Blob): Promise<string> {
+  const { full, thumb } = await prepareImages(file);
+  const r = await fetch(`/api/patients/${patientId}/progress`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...meta, width: full.width, height: full.height }),
+  });
+  const d = await r.json();
+  if (!r.ok || !d.ok) throw new Error(d.error ?? "No se pudo guardar la foto.");
+  await putToBucket(d.uploads, full.blob, thumb.blob);
+  const c = await fetch(`/api/progress/${d.photo.id}/confirm`, { method: "POST" });
+  const cd = await c.json();
+  if (!c.ok || !cd.ok) throw new Error(cd.error ?? "No se pudo confirmar la foto.");
+  return d.photo.id as string;
+}

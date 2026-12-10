@@ -58,7 +58,7 @@ const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00
 const src = (id: string, size: "thumb" | "full" = "full") => `/api/progress/${id}${size === "thumb" ? "?size=thumb" : ""}`;
 
 export function ProgressTab({ patientId, patientName }: { patientId: string; patientName: string }) {
-  const [data, load] = usePoll<{ ok: boolean; photos?: Photo[]; measurements?: Measurement[]; assessments?: Assessment[]; shares?: Share[]; error?: string }>(`/api/patients/${patientId}/progress`, 600_000);
+  const [data, load] = usePoll<{ ok: boolean; photos?: Photo[]; hasConsent?: boolean; measurements?: Measurement[]; assessments?: Assessment[]; shares?: Share[]; error?: string }>(`/api/patients/${patientId}/progress`, 600_000);
   const photos = useMemo(() => (data?.ok ? (data.photos ?? []) : null), [data]);
   const [error, setError] = useState("");
   const [treatment, setTreatment] = useState<string | null>(null);
@@ -304,6 +304,7 @@ export function ProgressTab({ patientId, patientName }: { patientId: string; pat
           treatments={groups.map((g) => g.name)}
           defaultTreatment={current?.name ?? ""}
           photos={photos}
+          hasConsent={data?.hasConsent === true}
           onPoll={load}
           onClose={() => setAdding(false)}
           onSaved={() => {
@@ -811,6 +812,7 @@ function AddPhoto({
   treatments,
   defaultTreatment,
   photos,
+  hasConsent,
   onPoll,
   onClose,
   onSaved,
@@ -819,6 +821,7 @@ function AddPhoto({
   treatments: string[];
   defaultTreatment: string;
   photos: Photo[];
+  hasConsent: boolean;
   onPoll: () => void;
   onClose: () => void;
   onSaved: () => void;
@@ -832,7 +835,8 @@ function AddPhoto({
   const [takenOn, setTakenOn] = useState(localToday());
   const [note, setNote] = useState("");
   const [visible, setVisible] = useState(true);
-  const [consent, setConsent] = useState(false);
+  // El consentimiento clínico se pide una sola vez por paciente; después ya está registrado.
+  const [consent, setConsent] = useState(hasConsent);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -1016,10 +1020,12 @@ function AddPhoto({
           </span>
           <Switch checked={visible} label="Visible para el paciente" onChange={setVisible} />
         </div>
-        <label className="flex items-start gap-2.5 text-[12.5px] leading-[1.5] text-neutral-400">
-          <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5" />
-          El paciente aceptó que se le saquen fotos. Se guardan en su historia y solo las ve el profesional.
-        </label>
+        {!hasConsent && (
+          <label className="flex items-start gap-2.5 text-[12.5px] leading-[1.5] text-neutral-400">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5" />
+            El paciente aceptó que se le saquen fotos. Se guardan en su historia y solo las ve el profesional.
+          </label>
+        )}
         {error && (
           <p role="alert" className="text-[12.5px] text-neutral-300">
             {error}

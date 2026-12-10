@@ -76,9 +76,9 @@
   --cl-n200: #1f1f1f;
   --cl-n300: #333333;
   --cl-n400: #6b6b6b;
-  --cl-n500: #707070;
-  --cl-n600: #adadad;
-  --cl-n700: #d4d4d4;
+  --cl-n500: #5c5c5c;
+  --cl-n600: #8f8f8f;
+  --cl-n700: #cfcfcf;
   --cl-n800: #ebebeb;
   --cl-n900: #f4f4f4;
   --cl-a100: #141414;
@@ -475,6 +475,32 @@ textarea:focus-visible {
 }
 :root[data-theme="light"] .bg-surface.shadow-sm:not(.rounded-full):not(.rounded-pill) {
   border-radius: 14px;
+}
+
+/* Claro: los campos de formulario se leen sobre cualquier fondo (blanco o gris) con fondo blanco y borde propio. */
+:root[data-theme="light"] :is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"]) {
+  background-color: #ffffff;
+  border: 1px solid #b8b8b8;
+  color: var(--cl-fg);
+}
+:root[data-theme="light"] :is(input, select, textarea)::placeholder {
+  color: #8a8a8a;
+}
+:root[data-theme="light"] :is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"]):hover {
+  border-color: #8f8f8f;
+}
+:root[data-theme="light"] :is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"]):focus {
+  border-color: #141414;
+  box-shadow: 0 0 0 3px rgba(20, 20, 20, 0.12);
+  outline: none;
+}
+:root[data-theme="light"] :is(input, select, textarea):disabled {
+  background-color: #ececec;
+  color: #707070;
+}
+/* Claro: los paneles de formulario (gris) se separan del fondo con un borde. */
+:root[data-theme="light"] .bg-surface.shadow-sm {
+  box-shadow: 0 0 0 1px #d6d6d6;
 }
 
 /* Ondas de la esfera del dictado. */

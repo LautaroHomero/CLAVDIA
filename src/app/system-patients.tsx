@@ -51,11 +51,13 @@ export function PatientsPanel({
   const [openId, setOpenId] = useState<string | null>(initialPatientId);
   const [freshDni, setFreshDni] = useState<string | null>(null);
   const [total, setTotal] = useState<number | null>(null);
+  // La pestaña de fotos necesita todo el ancho: se esconde la lista mientras está abierta.
+  const [wide, setWide] = useState(false);
 
   const split = Boolean(openId) || view === "new";
   return (
-    <div className={split ? "grid gap-10 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]" : "space-y-3"}>
-      <div className={`min-w-0 space-y-3 ${split ? "hidden lg:block" : ""}`}>
+    <div className={split ? (wide && openId ? "grid gap-10" : "grid gap-10 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]") : "space-y-3"}>
+      <div className={`min-w-0 space-y-3 ${split ? "hidden lg:block" : ""} ${wide && openId ? "lg:hidden" : ""}`}>
         <div className="flex items-center justify-between gap-3">
           <p className="min-w-0 text-[14px] text-neutral-400">
             {total === null ? "Una ficha por persona" : `${total} paciente${total === 1 ? "" : "s"} · una ficha por persona`}
@@ -64,7 +66,7 @@ export function PatientsPanel({
             {view === "new" ? "Cerrar" : "+ Nuevo paciente"}
           </button>
         </div>
-        <BrowsePatients onOpen={(id) => { setView("browse"); setOpenId(id); }} selectedId={openId} onTotal={setTotal} />
+        <BrowsePatients onOpen={(id) => { setView("browse"); setWide(false); setOpenId(id); }} selectedId={openId} onTotal={setTotal} />
       </div>
 
       {view === "new" && !openId && (
@@ -94,8 +96,10 @@ export function PatientsPanel({
             canSeeNotes={canSeeNotes}
             patientId={openId}
             freshlyCreatedDni={freshDni}
+            onWide={setWide}
             onBack={() => {
               setOpenId(null);
+              setWide(false);
               setFreshDni(null);
             }}
             onDone={onDone}
@@ -219,9 +223,11 @@ function FichaEditor({
   canSeeNotes,
   freshlyCreatedDni,
   onBack,
+  onWide,
   onDone,
   onNewConsulta,
 }: {
+  onWide?: (wide: boolean) => void;
   onNewConsulta?: (patientId: string) => void;
   patientId: string;
   /** Solo el/la médica ve la historia clínica (notas de sus consultas firmadas). */
@@ -418,7 +424,10 @@ function FichaEditor({
           ).map(([v, label, count]) => (
             <button
               key={v}
-              onClick={() => setTab(v)}
+              onClick={() => {
+                setTab(v);
+                onWide?.(v === "fotos");
+              }}
               aria-pressed={tab === v}
               className={`h-[34px] rounded-[6px] px-3.5 text-[13px] transition-colors ${tab === v ? "bg-accent-800 text-fg" : "text-neutral-400 hover:text-fg"}`}
             >

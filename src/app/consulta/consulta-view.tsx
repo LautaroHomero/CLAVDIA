@@ -20,6 +20,7 @@ import { PatientPicker, type PatientHit, BTN, FIELD } from "../system-shared";
 import { BTN_GHOST, BTN_PRIMARY, Caret, FadeRule, firstName, greeting, initials, Pulse, Spinner } from "../ui";
 import { useMicLevel, useSpeechRecognition } from "../use-speech";
 import { recorderSupported, useChunkedRecorder } from "../use-recorder";
+import { ConsultaPhotos } from "./consulta-photos";
 
 /*
  * 1c · Consulta con dictado.
@@ -532,6 +533,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
           <span className="hidden text-[12.5px] text-neutral-400 lg:inline">{p.medications.join(" · ")}</span>
         )}
         <span className="flex-1" />
+        {p && actor.role === "medico" && <ConsultaPhotos patientId={p.id} consultationId={c.id} readOnly={phase === "signed"} />}
         {view.appointment && (
           <span className="text-[12.5px] text-neutral-400">
             Turno {view.appointment.time}
