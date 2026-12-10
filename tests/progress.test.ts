@@ -39,16 +39,41 @@ test("la edición rechaza tratamiento vacío y fechas futuras", () => {
   assert.ok(ok.ok && ok.value.stage === "control" && ok.value.visibleToPatient === true);
 });
 
-test("la carga exige JPEG y tratamiento", async () => {
-  const f = new FormData();
-  f.set("image", new Blob([new Uint8Array([0x89, 0x50, 0x4e])]), "x.png");
-  f.set("thumb", new Blob([new Uint8Array([0x89, 0x50, 0x4e])]), "y.png");
-  assert.equal((await p.parseUpload(f, "2026-12-09")).ok, false);
-  f.set("treatment", "Botox");
-  const r = await p.parseUpload(f, "2026-12-09");
-  assert.ok(!r.ok && r.status === 415);
-  const jpg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])]);
-  f.set("image", jpg, "x.jpg");
-  f.set("thumb", jpg, "y.jpg");
-  assert.ok((await p.parseUpload(f, "2026-12-09")).ok);
+test("la carga exige tratamiento y valida fechas", () => {
+  assert.equal(p.parseUploadMeta({}, "2026-12-09").ok, false);
+  assert.equal(p.parseUploadMeta({ treatment: "Botox", takenOn: "2027-01-01" }, "2026-12-09").ok, false);
+  assert.equal(p.parseUploadMeta({ treatment: "Botox", angle: "x" }, "2026-12-09").ok, false);
+  const r = p.parseUploadMeta({ treatment: " Botox ", consent: true }, "2026-12-09");
+  assert.ok(r.ok && r.value.treatment === "Botox" && r.value.consent && r.value.takenOn === "2026-12-09" && r.value.visibleToPatient);
+});
+
+test("sin consentimiento registrado no se carga la primera foto", () => {
+  assert.equal(p.consentDecision(false, false), "required");
+  assert.equal(p.consentDecision(false, true), "record");
+  assert.equal(p.consentDecision(true, false), "ok");
+});
+
+test("lo subido al bucket tiene que ser un JPEG del tamaño permitido", () => {
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2]);
+  const ok = p.verifyUploadedJpeg(jpg, 100);
+  assert.ok(ok.ok && ok.value.sha256.length === 64);
+  const png = p.verifyUploadedJpeg(new Uint8Array([0x89, 0x50, 0x4e]), 100);
+  assert.ok(!png.ok && png.status === 415);
+  const big = p.verifyUploadedJpeg(jpg, 3);
+  assert.ok(!big.ok && big.status === 413);
+  assert.ok(!p.verifyUploadedJpeg(new Uint8Array(), 100).ok);
+});
+
+test("la ruta en el bucket cuelga de consultorio y paciente", async () => {
+  const { photoPaths } = await import("@/lib/storage/progress-storage");
+  assert.deepEqual(photoPaths("o1", "pa1", "ph_1"), { full: "o1/pa1/ph_1.jpg", thumb: "o1/pa1/ph_1.thumb.jpg" });
+});
+
+test("la migración 0030 crea un caso por tratamiento y deja el bucket privado", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sql = readFileSync("src/lib/db/migrations/0030_progress_cases_storage.sql", "utf8");
+  assert.match(sql, /GROUP BY organization_id, patient_id, provider_id, lower\(treatment\)/);
+  assert.match(sql, /UPDATE progress_photos p SET case_id/);
+  assert.match(sql, /'progress-photos', 'progress-photos', false/);
+  assert.doesNotMatch(sql, /DROP COLUMN/); // data/thumb se quitan recién con la migración de datos verificada
 });

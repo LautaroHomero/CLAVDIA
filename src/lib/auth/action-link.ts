@@ -12,7 +12,26 @@ import { authSecret } from "./session";
 
 export type LinkPayload =
   | { k: "turno"; a: string; exp: number } // un turno del paciente
-  | { k: "oferta"; w: string; s: string; exp: number }; // lista de espera: entrada + horario ofrecido
+  | { k: "oferta"; w: string; s: string; exp: number } // lista de espera: entrada + horario ofrecido
+  // Fotos de evolución compartidas con el paciente: apunta a la fila de `photo_shares` (revocable y con vencimiento).
+  | { k: "share"; i: string; exp: number }
+  // El QR de la cámara: el celular del profesional saca fotos de evolución de ESE paciente (corta vida).
+  | {
+      k: "foto";
+      o: string; // consultorio
+      p: string; // paciente
+      v: string; // profesional
+      u: string; // usuario que generó el QR
+      t: string; // tratamiento
+      ar: string; // zona
+      an: string; // ángulo
+      s: string; // momento
+      d: string; // fecha de la foto
+      vis: boolean; // visible para el paciente
+      c?: string; // consulta abierta, si hay
+      r?: string; // foto de referencia (la anterior), para el contorno
+      exp: number;
+    };
 
 const b64 = (v: Buffer | string) => Buffer.from(v).toString("base64url");
 const mac = (body: string) => b64(createHmac("sha256", `link:${authSecret()}`).update(body).digest());

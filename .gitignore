@@ -52,3 +52,8 @@ next-env.d.ts
 CLAUDE.MD
 .claude/launch.json
 /agents
+# wasm de MediaPipe: se copia de node_modules (scripts/mediapipe-setup.mjs)
+/public/mediapipe/wasm/
+
+# bucket de desarrollo en disco (src/lib/storage/progress-storage.ts)
+/.local-storage/

@@ -1,8 +1,7 @@
+import { createHash } from "node:crypto";
 import type { Actor } from "./types";
 import {
   ANGLES,
-  MAX_PHOTO_BYTES,
-  MAX_THUMB_BYTES,
   STAGES,
   type Angle,
   type PhotoOwner,
@@ -19,11 +18,10 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const JPEG = [0xff, 0xd8, 0xff];
 
 const isJpeg = (b: Uint8Array) => JPEG.every((v, i) => b[i] === v);
-const text = (v: FormDataEntryValue | null, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const oneOf = <T extends string>(list: readonly T[], v: string): T | null => (list as readonly string[]).includes(v) ? (v as T) : null;
 const validDate = (s: string) => DATE.test(s) && !Number.isNaN(Date.parse(`${s}T12:00:00Z`));
 
-export interface ParsedUpload {
+export interface UploadMeta {
   treatment: string;
   area: string;
   angle: Angle;
@@ -34,54 +32,64 @@ export interface ParsedUpload {
   width: number;
   height: number;
   visibleToPatient: boolean;
-  data: Buffer;
-  thumb: Buffer;
+  consultationId: string | null;
+  /** El profesional confirma que el paciente aceptó las fotos (se registra como consentimiento clínico). */
+  consent: boolean;
 }
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string; status: number };
 
-/** Valida el formulario de carga: la imagen ya viene reducida (JPEG) desde el navegador. */
-export async function parseUpload(form: FormData, today: string): Promise<Parsed<ParsedUpload>> {
-  const fail = (error: string, status = 400): Parsed<ParsedUpload> => ({ ok: false, error, status });
+/**
+ * Valida el pedido de carga (JSON). La imagen no viaja acá: se sube directo al bucket con una URL firmada
+ * y después se confirma con `verifyUploadedJpeg`.
+ */
+export function parseUploadMeta(body: Record<string, unknown>, today: string): Parsed<UploadMeta> {
+  const fail = (error: string, status = 400): Parsed<UploadMeta> => ({ ok: false, error, status });
+  const str = (k: string, max: number) => (typeof body[k] === "string" ? (body[k] as string).trim().slice(0, max) : "");
 
-  const treatment = text(form.get("treatment"), 80);
+  const treatment = str("treatment", 80);
   if (!treatment) return fail("Indicá el tratamiento (por ejemplo, Botox).");
-  const angle = oneOf(ANGLES, text(form.get("angle"), 30) || "frente");
-  const stage = oneOf(STAGES, text(form.get("stage"), 30) || "antes");
+  const angle = oneOf(ANGLES, str("angle", 30) || "frente");
+  const stage = oneOf(STAGES, str("stage", 30) || "antes");
   if (!angle || !stage) return fail("Ángulo o momento inválido.");
 
-  const takenOn = text(form.get("takenOn"), 10) || today;
-  const sessionOn = text(form.get("sessionOn"), 10) || takenOn;
+  const takenOn = str("takenOn", 10) || today;
+  const sessionOn = str("sessionOn", 10) || takenOn;
   if (!validDate(takenOn) || !validDate(sessionOn)) return fail("Fecha inválida.");
   if (takenOn > today) return fail("La foto no puede ser de una fecha futura.");
 
-  const full = form.get("image");
-  const thumb = form.get("thumb");
-  if (!(full instanceof Blob) || !(thumb instanceof Blob)) return fail("Falta la imagen.");
-  if (full.size === 0 || thumb.size === 0) return fail("La imagen está vacía.");
-  if (full.size > MAX_PHOTO_BYTES || thumb.size > MAX_THUMB_BYTES) return fail("La imagen es demasiado pesada.", 413);
-  const data = Buffer.from(await full.arrayBuffer());
-  const thumbBuf = Buffer.from(await thumb.arrayBuffer());
-  if (!isJpeg(data) || !isJpeg(thumbBuf)) return fail("La imagen tiene que ser JPEG.", 415);
-
-  const dim = (k: string) => Math.min(10_000, Math.max(0, Math.floor(Number(form.get(k)) || 0)));
+  const dim = (k: string) => Math.min(10_000, Math.max(0, Math.floor(Number(body[k]) || 0)));
   return {
     ok: true,
     value: {
       treatment,
-      area: text(form.get("area"), 120),
+      area: str("area", 120),
       angle,
       stage,
       takenOn,
       sessionOn,
-      note: text(form.get("note"), 500),
+      note: str("note", 500),
       width: dim("width"),
       height: dim("height"),
-      visibleToPatient: form.get("visibleToPatient") !== "false",
-      data,
-      thumb: thumbBuf,
+      visibleToPatient: body.visibleToPatient !== false,
+      consultationId: str("consultationId", 60) || null,
+      consent: body.consent === true,
     },
   };
+}
+
+/** Lo que subió el navegador al bucket: tiene que ser un JPEG del tamaño permitido. Devuelve su huella SHA-256. */
+export function verifyUploadedJpeg(bytes: Uint8Array, max: number): Parsed<{ sha256: string }> {
+  if (bytes.length === 0) return { ok: false, error: "La imagen está vacía.", status: 400 };
+  if (bytes.length > max) return { ok: false, error: "La imagen es demasiado pesada.", status: 413 };
+  if (!isJpeg(bytes)) return { ok: false, error: "La imagen tiene que ser JPEG.", status: 415 };
+  return { ok: true, value: { sha256: createHash("sha256").update(bytes).digest("hex") } };
+}
+
+/** Sin consentimiento clínico registrado no se carga la primera foto. */
+export function consentDecision(alreadyRecorded: boolean, givenNow: boolean): "ok" | "record" | "required" {
+  if (alreadyRecorded) return "ok";
+  return givenNow ? "record" : "required";
 }
 
 /** Edición de metadatos (no de la imagen). Devuelve solo lo que vino y es válido. */
@@ -124,7 +132,7 @@ export function canManagePhoto(actor: Actor, photo: Pick<PhotoOwner, "organizati
 }
 
 /** ¿Puede ver los píxeles? El profesional dueño, o el paciente si la foto está marcada como visible. */
-export function canViewPhoto(actor: Actor, photo: PhotoOwner): boolean {
+export function canViewPhoto(actor: Actor, photo: Pick<PhotoOwner, "organizationId" | "providerId" | "patientId" | "visibleToPatient">): boolean {
   if (canManagePhoto(actor, photo)) return true;
   return actor.role === "paciente" && actor.patientId === photo.patientId && photo.visibleToPatient;
 }
