@@ -40,16 +40,35 @@ export interface CalendarResponse {
   days: CalendarDay[];
 }
 
+/** Turno retenido esperando la seña online. */
+export interface PendingDeposit {
+  appointmentId: string;
+  start: string;
+  reason: string;
+  holdUntil: string;
+}
+
 export type PatientAgenda =
   | {
       role: "paciente";
       hasVisit: false;
-      next: { start: string; reason?: string; provider?: string; organization?: string } | null;
+      pendingDeposits?: PendingDeposit[];
+      next: {
+        appointmentId: string;
+        organizationId: string;
+        /** Link de un toque (web): confirmar, "no puedo ir" y pre-consulta. */
+        link: string;
+        start: string;
+        reason?: string;
+        provider?: string;
+        organization?: string;
+      } | null;
       notices: string[];
     }
   | {
       role: "paciente";
       hasVisit: true;
+      pendingDeposits?: PendingDeposit[];
       organization: string;
       provider: string;
       appointmentId: string;
@@ -59,8 +78,36 @@ export type PatientAgenda =
       estimated: string | null;
       delayMinutes: number;
       inProgress: boolean;
+      onTheWay?: boolean;
+      arrived?: boolean;
+      canCancel?: boolean;
       notices: string[];
     };
+
+/** Turno del paciente con lo que puede hacer con él (GET /api/system). */
+export interface PatientCalItem {
+  appointmentId: string;
+  time: string;
+  who: string;
+  reason: string;
+  status: string;
+  providerId: string;
+  organizationId: string;
+  startIso: string;
+  manage: { canCancel: boolean; canReschedule: boolean; needsApproval: boolean; blockedReason: string | null };
+}
+export interface PatientSystem {
+  role: "paciente";
+  calendar: { days: { date: string; label: string; items: PatientCalItem[] }[] };
+  /** Pedidos de cambio esperando al profesional. */
+  changeRequests: { id: string; kind: "cancel" | "reschedule"; providerName: string; currentStart: string | null }[];
+}
+
+export interface OpenSlot {
+  slotId: string;
+  start: string;
+  providerId?: string;
+}
 
 export interface AgendaEntry {
   appointmentId: string;

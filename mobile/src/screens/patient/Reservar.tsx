@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { dayLong, dayShort, hm, money } from "../../format";
 import type { SearchOrg, SearchProvider, SearchSlot } from "../../types";
 import { Button, Card, Chips, Empty, ErrorText, Field, Loading, Row, Screen, T, useAsync, useTheme } from "../../ui";
+import { openExternal, WaitlistButton } from "./actions";
 
 /*
  * Sacar turno, en tres pasos y una sola pantalla que va creciendo:
@@ -32,6 +33,8 @@ export function Reservar({ onClose, onBooked }: { onClose: () => void; onBooked:
   const [results, setResults] = useState<SearchOrg[] | null>(null);
   const [pick, setPick] = useState<Pick | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  /** Seña online: el turno queda retenido hasta `holdUntil` esperando el pago. */
+  const [deposit, setDeposit] = useState<{ payUrl: string; amount: number; holdUntil: string } | null>(null);
 
   useEffect(() => {
     api<{ mine: MyOrg[] }>("/api/search/availability?mine=1")
@@ -58,7 +61,10 @@ export function Reservar({ onClose, onBooked }: { onClose: () => void; onBooked:
   const book = useAsync(async () => {
     if (!pick) return;
     const item = pick.provider.items.find((i) => i.itemId === pick.itemId) ?? pick.provider.items[0];
-    const r = await api<{ appointment: { start: string; provider?: string } }>("/api/appointments", {
+    const r = await api<{
+      appointment: { start: string; provider?: string };
+      deposit?: { payUrl: string | null; amount: number; holdUntil: string | null } | null;
+    }>("/api/appointments", {
       method: "POST",
       body: {
         slotId: pick.slot.slotId,
@@ -67,21 +73,25 @@ export function Reservar({ onClose, onBooked }: { onClose: () => void; onBooked:
         reason: item?.name ?? "Consulta",
       },
     });
+    setDeposit(r.deposit?.payUrl ? { payUrl: r.deposit.payUrl, amount: r.deposit.amount, holdUntil: r.deposit.holdUntil ?? "" } : null);
     setDone(`${dayLong(r.appointment.start)} · ${hm(r.appointment.start)} h con ${r.appointment.provider ?? pick.provider.name}`);
   });
 
   if (done) {
     return (
       <Screen>
-        <T v="title">¡Listo!</T>
+        <T v="title">{deposit ? "Falta la seña" : "¡Listo!"}</T>
         <Card>
           <T v="small" muted>
-            Turno confirmado
+            {deposit ? "Turno reservado" : "Turno confirmado"}
           </T>
           <T v="h2">{done}</T>
           <T v="small" muted>
-            Te vamos a avisar antes del turno.
+            {deposit
+              ? `El consultorio pide una seña de ${money(deposit.amount)}. Pagala${deposit.holdUntil ? ` antes de las ${hm(deposit.holdUntil)}` : " pronto"} o el horario se libera.`
+              : "Te vamos a avisar antes del turno."}
           </T>
+          {deposit && <PayButton url={deposit.payUrl} />}
         </Card>
         <Button title="Ver mis turnos" onPress={onBooked} />
       </Screen>
@@ -147,6 +157,9 @@ export function Reservar({ onClose, onBooked }: { onClose: () => void; onBooked:
       {search.busy && !results && <Loading />}
       {results && results.length === 0 && (
         <Empty>No encontramos horarios para eso. Probá con otra palabra o llamá al consultorio.</Empty>
+      )}
+      {results && results.length === 0 && orgId && (
+        <WaitlistButton organizationId={orgId} label="Avisame cuando haya un horario" />
       )}
       {results?.map((org) => (
         <View key={org.organizationId} style={{ gap: 10 }}>
@@ -236,5 +249,15 @@ function ProviderCard({
         </T>
       )}
     </Card>
+  );
+}
+
+function PayButton({ url }: { url: string }) {
+  const pay = useAsync(async () => openExternal(url));
+  return (
+    <View style={{ gap: 6, marginTop: 4 }}>
+      <Button title="Pagar con Mercado Pago" loading={pay.busy} onPress={() => void pay.run()} />
+      {!!pay.error && <ErrorText>{pay.error}</ErrorText>}
+    </View>
   );
 }
