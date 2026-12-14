@@ -6,10 +6,10 @@ import { BTN, BTN_DARK, FIELD } from "./system-shared";
 import { SECTION_TITLE } from "./ui";
 import { BIG, Field, MoreMenu, Page, Segmented, Switch } from "./page-ui";
 
-export type PriceKind = "consulta" | "tratamiento" | "producto";
-export interface PriceRow {
+export type CatalogKind = "consulta" | "tratamiento" | "producto";
+export interface CatalogRow {
   id: string;
-  kind: PriceKind;
+  kind: CatalogKind;
   name: string;
   amount: number;
   providerId: string | null;
@@ -18,10 +18,10 @@ export interface PriceRow {
   durationMinutes: number | null;
   patientBookable: boolean;
 }
-export interface PricesResp {
+export interface CatalogResp {
   ok: boolean;
   error?: string;
-  items: PriceRow[];
+  items: CatalogRow[];
   canEdit: boolean;
   roles: ("medico" | "recepcion")[];
   providers: { id: string; name: string }[];
@@ -35,7 +35,7 @@ interface Change {
 }
 
 export const ars = (n: number) => `$${n.toLocaleString("es-AR")}`;
-export const KIND_LABEL: Record<PriceKind, string> = { consulta: "Consulta", tratamiento: "Práctica", producto: "Producto" };
+export const KIND_LABEL: Record<CatalogKind, string> = { consulta: "Consulta", tratamiento: "Práctica", producto: "Producto" };
 /** "$22.000", "22000", "22.000,50" → 22000 (pesos enteros). */
 export const parseArs = (s: string) => {
   const n = Number(s.replace(/[$\s.]/g, "").replace(/,\d*$/, ""));
@@ -55,17 +55,17 @@ export async function send(url: string, method: "POST" | "PATCH", body: object):
 const COLS = "flex flex-wrap items-center gap-x-3 gap-y-2 lg:grid lg:grid-cols-[minmax(0,1fr)_90px_100px_72px_130px]";
 
 /** Una sola lista: lo que se cobra, cuánto dura y qué puede reservar el paciente solo. */
-export function PreciosView({ actor }: { actor: Actor }) {
-  const [data, setData] = useState<PricesResp | null>(null);
+export function CatalogView({ actor }: { actor: Actor }) {
+  const [data, setData] = useState<CatalogResp | null>(null);
   const [q, setQ] = useState("");
-  const [kind, setKind] = useState<PriceKind | "todo">("todo");
+  const [kind, setKind] = useState<CatalogKind | "todo">("todo");
   const [showInactive, setShowInactive] = useState(false);
   const [adding, setAdding] = useState(false);
   const [showPerms, setShowPerms] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const d = (await fetch("/api/prices?all=1", { cache: "no-store" }).then((r) => r.json())) as PricesResp;
+    const d = (await fetch("/api/catalog?all=1", { cache: "no-store" }).then((r) => r.json())) as CatalogResp;
     setData(d);
   }, []);
   useEffect(() => {
@@ -84,7 +84,7 @@ export function PreciosView({ actor }: { actor: Actor }) {
     const items = data.items.filter(
       (i) => (showInactive || i.active) && (kind === "todo" || i.kind === kind) && (!term || i.name.toLowerCase().includes(term)),
     );
-    const byKey = new Map<string, { title: string; items: PriceRow[] }>();
+    const byKey = new Map<string, { title: string; items: CatalogRow[] }>();
     for (const i of items) {
       const k = i.providerId ?? "";
       if (!byKey.has(k)) byKey.set(k, { title: i.providerName ? `Solo ${i.providerName}` : "General del consultorio", items: [] });
@@ -97,7 +97,7 @@ export function PreciosView({ actor }: { actor: Actor }) {
 
   return (
     <Page
-      title="Precios"
+      title="Prácticas y productos"
       subtitle="Lo que se cobra y lo que se puede reservar online, en una sola lista."
       flash={msg}
       actions={
@@ -121,9 +121,9 @@ export function PreciosView({ actor }: { actor: Actor }) {
         <p className="text-[13px] text-neutral-300">{data.error}</p>
       ) : (
         <>
-          {!data.canEdit && <p className="text-[13px] text-neutral-400">Podés ver los precios. Para cambiarlos, pedile a un administrador que te habilite.</p>}
+          {!data.canEdit && <p className="text-[13px] text-neutral-400">Podés ver las prácticas y productos. Para cambiarlos, pedile a un administrador que te habilite.</p>}
           {showPerms && isAdmin && <PermsCard roles={data.roles} onDone={done} />}
-          {adding && <NewPriceForm providers={data.providers} onCancel={() => setAdding(false)} onDone={(m) => (setAdding(false), done(m))} />}
+          {adding && <NewCatalogItemForm providers={data.providers} onCancel={() => setAdding(false)} onDone={(m) => (setAdding(false), done(m))} />}
 
           <div className="flex flex-wrap items-center gap-3">
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre" aria-label="Buscar por nombre" className={`${FIELD} max-w-[280px]`} />
@@ -146,7 +146,7 @@ export function PreciosView({ actor }: { actor: Actor }) {
 
           {groups.length === 0 && (
             <p className="text-[13px] text-neutral-400">
-              {data.items.length === 0 ? "Todavía no hay precios cargados. Empezá por la consulta de cada profesional." : "Nada coincide."}
+              {data.items.length === 0 ? "Todavía no hay prácticas ni productos cargados. Empezá por la consulta de cada profesional." : "Nada coincide."}
             </p>
           )}
           {groups.map((g) => (
@@ -161,7 +161,7 @@ export function PreciosView({ actor }: { actor: Actor }) {
                     <span />
                   </div>
                   {g.items.map((i) => (
-                    <PriceItemRow key={`${i.id}:${i.amount}:${i.name}:${i.active}:${i.durationMinutes}:${i.patientBookable}`} item={i} canEdit={data.canEdit} onDone={done} />
+                    <CatalogItemRow key={`${i.id}:${i.amount}:${i.name}:${i.active}:${i.durationMinutes}:${i.patientBookable}`} item={i} canEdit={data.canEdit} onDone={done} />
                   ))}
               </div>
             </section>
@@ -175,7 +175,7 @@ export function PreciosView({ actor }: { actor: Actor }) {
   );
 }
 
-function PriceItemRow({ item, canEdit, onDone }: { item: PriceRow; canEdit: boolean; onDone: (m: string) => void }) {
+function CatalogItemRow({ item, canEdit, onDone }: { item: CatalogRow; canEdit: boolean; onDone: (m: string) => void }) {
   const [mode, setMode] = useState<"idle" | "edit" | "history">("idle");
   const [name, setName] = useState(item.name);
   const [amount, setAmount] = useState(String(item.amount));
@@ -189,7 +189,7 @@ function PriceItemRow({ item, canEdit, onDone }: { item: PriceRow; canEdit: bool
   async function save(body: object, okMsg: string) {
     setBusy(true);
     setError("");
-    const r = await send(`/api/prices/${item.id}`, "PATCH", body);
+    const r = await send(`/api/catalog/${item.id}`, "PATCH", body);
     setBusy(false);
     if (!r.ok) return setError(r.error ?? "No se pudo guardar.");
     setMode("idle");
@@ -198,7 +198,7 @@ function PriceItemRow({ item, canEdit, onDone }: { item: PriceRow; canEdit: bool
 
   async function openHistory() {
     setMode("history");
-    const d = await fetch(`/api/prices/${item.id}/history`, { cache: "no-store" }).then((r) => r.json());
+    const d = await fetch(`/api/catalog/${item.id}/history`, { cache: "no-store" }).then((r) => r.json());
     setHistory(d.ok ? d.history : []);
   }
 
@@ -211,10 +211,10 @@ function PriceItemRow({ item, canEdit, onDone }: { item: PriceRow; canEdit: bool
                 label: "Dar de baja",
                 disabled: busy,
                 onClick: () => {
-                  if (confirm(`¿Dar de baja "${item.name}"? Lo ya cobrado no cambia.`)) void save({ active: false }, "Precio dado de baja.");
+                  if (confirm(`¿Dar de baja "${item.name}"? Lo ya cobrado no cambia.`)) void save({ active: false }, "Dado de baja.");
                 },
               }
-            : { label: "Reactivar", disabled: busy, onClick: () => void save({ active: true }, "Precio reactivado.") },
+            : { label: "Reactivar", disabled: busy, onClick: () => void save({ active: true }, "Reactivado.") },
         ]
       : []),
   ];
@@ -305,7 +305,7 @@ function PriceItemRow({ item, canEdit, onDone }: { item: PriceRow; canEdit: bool
   );
 }
 
-function NewPriceForm({
+function NewCatalogItemForm({
   providers,
   onCancel,
   onDone,
@@ -314,7 +314,7 @@ function NewPriceForm({
   onCancel: () => void;
   onDone: (m: string) => void;
 }) {
-  const [kind, setKind] = useState<PriceKind>("consulta");
+  const [kind, setKind] = useState<CatalogKind>("consulta");
   const [name, setName] = useState("Consulta");
   const [amount, setAmount] = useState("");
   const [providerId, setProviderId] = useState("");
@@ -325,7 +325,7 @@ function NewPriceForm({
   async function submit() {
     setBusy(true);
     setError("");
-    const r = await send("/api/prices", "POST", { kind, name, amount: parseArs(amount), providerId: providerId || undefined });
+    const r = await send("/api/catalog", "POST", { kind, name, amount: parseArs(amount), providerId: providerId || undefined });
     setBusy(false);
     if (!r.ok) return setError(r.error ?? "No se pudo crear.");
     onDone(`"${name.trim()}" agregado.`);
@@ -333,12 +333,12 @@ function NewPriceForm({
 
   return (
     <div className="flex flex-col gap-2.5 rounded-lg bg-surface p-4 shadow-sm">
-      <h3 className="text-[14px] font-medium">Nuevo precio</h3>
+      <h3 className="text-[14px] font-medium">Nuevo ítem</h3>
       <div className="grid gap-2 sm:grid-cols-2">
         <select
           value={kind}
           onChange={(e) => {
-            const k = e.target.value as PriceKind;
+            const k = e.target.value as CatalogKind;
             setKind(k);
             if (k === "consulta" && !name.trim()) setName("Consulta");
             if (k !== "consulta" && name === "Consulta") setName("");
@@ -386,8 +386,8 @@ function PermsCard({ roles, onDone }: { roles: ("medico" | "recepcion")[]; onDon
     });
   return (
     <div className="flex flex-col gap-2.5 rounded-lg bg-surface p-4 shadow-sm">
-      <h3 className="text-[14px] font-medium">Quién puede cambiar precios y cobros</h3>
-      <p className="text-[12px] text-neutral-500">Además de los administradores: cargar y editar precios, corregir lo cobrado en una atención y anular ventas.</p>
+      <h3 className="text-[14px] font-medium">Quién puede editar prácticas y productos y cobros</h3>
+      <p className="text-[12px] text-neutral-500">Además de los administradores: cargar y editar prácticas, productos y precios, corregir lo cobrado en una atención y anular ventas.</p>
       {(["recepcion", "medico"] as const).map((r) => (
         <label key={r} className="flex items-center gap-2 text-[13px]">
           <input type="checkbox" checked={sel.has(r)} onChange={() => toggle(r)} />
@@ -399,7 +399,7 @@ function PermsCard({ roles, onDone }: { roles: ("medico" | "recepcion")[]; onDon
         disabled={busy}
         onClick={async () => {
           setBusy(true);
-          const r = await send("/api/prices/settings", "PATCH", { roles: [...sel] });
+          const r = await send("/api/catalog/settings", "PATCH", { roles: [...sel] });
           setBusy(false);
           onDone(r.ok ? "Permisos guardados." : r.error ?? "No se pudo guardar.");
         }}

@@ -16,8 +16,8 @@ const phoneOk = (s: string) => s.replace(/\D/g, "").length >= 8;
  *
  * Identity is anchored on DNI:
  *  - Already in the system → linked to this org, no data re-entry (DNI is enough).
- *  - New → account created from name + email + phone; the person sets their PIN
- *    the first time through "Olvidé mi PIN". Staff never hands out PINs.
+ *  - New → account created from name + email + phone; the person sets their password
+ *    the first time through "Olvidé mi contraseña". Staff never hands out passwords.
  */
 async function handlePost(req: Request) {
   const actor = await actorFromRequest(req);
@@ -81,8 +81,6 @@ async function handlePost(req: Request) {
         name,
         email,
         role: "recepcion",
-        pinHash: "",
-        pinSalt: "",
         dni,
         phone,
       })
@@ -93,7 +91,7 @@ async function handlePost(req: Request) {
       role: "recepcion",
       member: { name, email },
       reusedUser: false,
-      message: `${name} entra con su DNI o email y "Olvidé mi PIN" para elegir su PIN (secretaría administrativa).`,
+      message: `${name} entra con su DNI o email y "Olvidé mi contraseña" para elegir su contraseña (secretaría administrativa).`,
     });
   }
 
@@ -156,7 +154,7 @@ async function handlePost(req: Request) {
     role: "medico",
     provider: { id: provider.id, name: provider.name, specialty: provider.specialty, roomLabel: provider.roomLabel },
     reusedUser: false,
-    message: `${provider.name} (${provider.specialty}) entra con su DNI o email y "Olvidé mi PIN" para elegir su PIN.`,
+    message: `${provider.name} (${provider.specialty}) entra con su DNI o email y "Olvidé mi contraseña" para elegir su contraseña.`,
   });
 }
 

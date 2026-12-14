@@ -1,20 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SPECIALTIES } from "@/lib/domain/specialties";
 import { localToday } from "@/app/system-shared";
 import { ThemeToggle, Wordmark } from "@/app/ui";
 import { IntroBrand } from "@/app/brand-intro";
+import { PasswordField, passwordIssue } from "@/app/password-field";
+import { MfaSetup } from "@/app/mfa-setup";
 
-type Screen = "login" | "choose" | "signup" | "new-org" | "reset";
+type Screen = "login" | "choose" | "signup" | "new-org" | "reset" | "mfa-setup";
+type Done = { mfaSetupRequired?: boolean } | undefined;
 type OrgOpt = { id: string; name: string; address?: string; city?: string };
 type FounderRole = "recepcion" | "medico";
 const OTHER_SPECIALTY = "__other__";
 
 const FIELD =
   "w-full rounded-md border border-neutral-800 bg-surface px-3.5 py-2.5 text-[15px] text-fg placeholder:text-neutral-600 transition-colors focus:border-accent-700 focus:outline-none light:rounded-full light:border-transparent light:bg-neutral-900 light:focus:border-accent";
-/** Campo de las altas y de "Elegí tu PIN": en oscuro va sobre el fondo, no sobre la superficie. */
+/** Campo de las altas y de "Elegí tu contraseña": en oscuro va sobre el fondo, no sobre la superficie. */
 const FORM_FIELD =
   "h-11 w-full rounded-md border border-neutral-800 bg-bg px-3 text-[14px] text-fg placeholder:text-neutral-600 transition-colors hover:border-neutral-700 focus:border-fg focus:outline-none light:rounded-full light:border-transparent light:bg-neutral-900 light:focus:border-accent";
 const FORM_LABEL = "block text-[12px] text-neutral-500";
@@ -49,6 +52,8 @@ export default function LoginPage() {
     router.replace("/");
     router.refresh();
   };
+  // El equipo sin segundo factor activo pasa por la activación antes de entrar a nada.
+  const finish = (d?: Done) => (d?.mfaSetupRequired ? setScreen("mfa-setup") : go());
 
   return (
     <main className="flex min-h-screen flex-col lg:flex-row">
@@ -69,7 +74,7 @@ export default function LoginPage() {
         </div>
         <div className={`w-full ${width} space-y-6`}>
       {screen === "login" && (
-        <EmailLogin orgs={orgs} onDone={go} onForgot={() => setScreen("reset")} onSignup={() => setScreen("choose")} />
+        <EmailLogin orgs={orgs} onDone={finish} onForgot={() => setScreen("reset")} onSignup={() => setScreen("choose")} />
       )}
 
       {screen === "choose" && (
@@ -95,9 +100,11 @@ export default function LoginPage() {
         </Framed>
       )}
 
+      {screen === "mfa-setup" && <MfaSetup onDone={go} />}
+
       {screen === "reset" && (
         <Framed onBack={() => setScreen("login")}>
-          <PinReset onDone={go} />
+          <PasswordReset onDone={go} />
         </Framed>
       )}
 
@@ -108,7 +115,7 @@ export default function LoginPage() {
             setScreen("login");
           }}
         >
-          <NewOrgWizard onDone={go} onStep={setWizardStep} />
+          <NewOrgWizard onDone={finish} onStep={setWizardStep} />
         </Framed>
       )}
         </div>
@@ -136,65 +143,8 @@ function Err({ msg }: { msg: string }) {
   ) : null;
 }
 
-/** PIN en 4 casillas: avanza solo, soporta pegar y borrar, y avisa al completar el cuarto dígito. */
-function PinBoxes({
-  value,
-  onChange,
-  onComplete,
-  disabled,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  onComplete?: (pin: string) => void;
-  disabled?: boolean;
-}) {
-  const refs = useRef<(HTMLInputElement | null)[]>([]);
-  const digits = Array.from({ length: 4 }, (_, i) => value[i] ?? "");
-
-  function set(next: string, focusAt: number) {
-    onChange(next);
-    refs.current[Math.min(focusAt, 3)]?.focus();
-    if (next.length === 4) onComplete?.(next);
-  }
-
-  return (
-    <div className="grid grid-cols-4 gap-2.5">
-      {digits.map((d, i) => (
-        <input
-          key={i}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          value={d}
-          disabled={disabled}
-          inputMode="numeric"
-          autoComplete="off"
-          aria-label={`Dígito ${i + 1} del PIN`}
-          onFocus={(e) => e.currentTarget.select()}
-          onChange={(e) => {
-            const typed = e.target.value.replace(/\D/g, "");
-            if (!typed) return;
-            const next = (value.slice(0, i) + typed).slice(0, 4);
-            set(next, next.length);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Backspace") {
-              e.preventDefault();
-              if (d) set(value.slice(0, i) + value.slice(i + 1), i);
-              else if (i > 0) set(value.slice(0, i - 1) + value.slice(i), i - 1);
-            }
-            if (e.key === "ArrowLeft" && i > 0) refs.current[i - 1]?.focus();
-            if (e.key === "ArrowRight" && i < 3) refs.current[i + 1]?.focus();
-          }}
-          className="h-[52px] w-full rounded-md border border-neutral-800 bg-surface text-center text-[22px] text-fg transition-colors focus:border-fg focus:outline-none"
-        />
-      ))}
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
-// Login — email + PIN, with the multi-org picker
+// Login — email o DNI + contraseña, with the multi-org picker
 // ---------------------------------------------------------------------------
 
 function EmailLogin({
@@ -204,39 +154,101 @@ function EmailLogin({
   onSignup,
 }: {
   orgs: OrgOpt[];
-  onDone: () => void;
+  onDone: (d?: Done) => void;
   onForgot: () => void;
   onSignup: () => void;
 }) {
   const [ident, setIdent] = useState("");
-  const [pin, setPin] = useState("");
+  const [password, setPassword] = useState("");
+  const [orgChoice, setOrgChoice] = useState<string | undefined>();
+  const [mfa, setMfa] = useState(false);
+  const [code, setCode] = useState("");
   const [pending, setPending] = useState<OrgOpt[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function submit(organizationId?: string, pinValue = pin) {
+  async function submit(organizationId?: string) {
+    const org = organizationId ?? orgChoice;
+    if (organizationId) setOrgChoice(organizationId);
     setBusy(true);
     setError("");
     try {
       const r = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ identifier: ident.trim(), pin: pinValue, organizationId }),
+        body: JSON.stringify({ identifier: ident.trim(), password, organizationId: org, code: mfa ? code.trim() : undefined }),
       });
       const d = await r.json();
+      if (d.mfaRequired) {
+        // Contraseña correcta: falta el segundo factor. La contraseña se conserva para reenviarla con el código.
+        setMfa(true);
+        setPending(null);
+        setCode("");
+        if (!d.ok) setError(d.error ?? "Código incorrecto.");
+        return;
+      }
       if (!r.ok || !d.ok) {
         setError(d.error ?? "No se pudo iniciar sesión.");
-        setPin("");
+        setPassword("");
         return;
       }
       if (d.needsOrg) {
         setPending(d.organizations);
         return;
       }
-      onDone();
+      onDone(d);
     } finally {
       setBusy(false);
     }
+  }
+
+  if (mfa) {
+    return (
+      <Framed
+        onBack={() => {
+          setMfa(false);
+          setCode("");
+          setPassword("");
+          setOrgChoice(undefined);
+          setError("");
+        }}
+      >
+        <div className="space-y-4">
+          <div>
+            <h2 className="font-display text-[26px] font-medium tracking-[-.01em]">Verificación en dos pasos</h2>
+            <p className="mt-1.5 text-[14px] leading-normal text-neutral-400">
+              Escribí el código de 6 dígitos que muestra tu app autenticadora.
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="login-code" className="block text-[12.5px] text-neutral-400">
+              Código
+            </label>
+            <input
+              id="login-code"
+              autoFocus
+              value={code}
+              onChange={(e) => setCode(e.target.value.slice(0, 11))}
+              onKeyDown={(e) => e.key === "Enter" && code.trim() && !busy && submit()}
+              inputMode="text"
+              autoComplete="one-time-code"
+              autoCapitalize="characters"
+              spellCheck={false}
+              placeholder="000000"
+              className={`${FIELD} tracking-[0.25em]`}
+            />
+          </div>
+          <button onClick={() => submit()} disabled={busy || !code.trim()} className={PRIMARY}>
+            Verificar <span className="inline-block transition-transform group-hover:translate-x-1">→</span>
+          </button>
+          <Err msg={error} />
+          <p className="text-[12.5px] leading-normal text-neutral-500">
+            ¿Perdiste el teléfono? Escribí en ese mismo campo uno de tus <strong className="font-medium text-neutral-300">códigos de recuperación</strong>{" "}
+            (cada uno sirve una vez).
+          </p>
+        </div>
+      </Framed>
+    );
   }
 
   if (pending) {
@@ -244,7 +256,7 @@ function EmailLogin({
       <Framed
         onBack={() => {
           setPending(null);
-          setPin("");
+          setPassword("");
           setError("");
         }}
       >
@@ -283,7 +295,7 @@ function EmailLogin({
     <>
       <div>
         <h2 className="font-display text-[26px] font-medium tracking-[-.01em]">Ingresar</h2>
-        <p className="mt-1.5 text-[14px] text-neutral-400">Con tu DNI y tu PIN.</p>
+        <p className="mt-1.5 text-[14px] text-neutral-400">Con tu DNI o email y tu contraseña.</p>
       </div>
       <div className="space-y-4">
         <div className="space-y-1.5">
@@ -300,18 +312,23 @@ function EmailLogin({
             className={FIELD}
           />
         </div>
-        <div className="space-y-1.5">
-          <span className="block text-[12.5px] text-neutral-400">PIN</span>
-          <PinBoxes value={pin} onChange={setPin} onComplete={(v) => ident.trim() && submit(undefined, v)} disabled={busy} />
-        </div>
+        <PasswordField
+          label="Contraseña"
+          value={password}
+          onChange={setPassword}
+          onEnter={() => ident.trim() && password && !busy && submit()}
+          disabled={busy}
+          inputClassName={`${FIELD} pr-[72px]`}
+          labelClassName="block text-[12.5px] text-neutral-400"
+        />
       </div>
-      <button onClick={() => submit()} disabled={busy || !ident.trim() || pin.length < 4} className={PRIMARY}>
+      <button onClick={() => submit()} disabled={busy || !ident.trim() || !password} className={PRIMARY}>
         Entrar <span className="inline-block transition-transform group-hover:translate-x-1">→</span>
       </button>
       <Err msg={error} />
       <div className="flex flex-col items-start text-[13px] text-muted">
         <button type="button" onClick={onForgot} className={LINK}>
-          Olvidé mi PIN
+          Olvidé mi contraseña
         </button>
         <p>
           ¿Primera vez?{" "}
@@ -325,15 +342,15 @@ function EmailLogin({
 }
 
 // ---------------------------------------------------------------------------
-// PIN recovery — one-time code by email / SMS, then a new PIN
+// Recuperar contraseña — código de un solo uso por email / SMS, y después la contraseña nueva
 // ---------------------------------------------------------------------------
 
-function PinReset({ onDone }: { onDone: () => void }) {
+function PasswordReset({ onDone }: { onDone: () => void }) {
   const [phase, setPhase] = useState<"request" | "confirm">("request");
   const [ident, setIdent] = useState("");
   const [channel, setChannel] = useState<"email" | "sms" | "whatsapp">("email");
   const [code, setCode] = useState("");
-  const [newPin, setNewPin] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -366,15 +383,15 @@ function PinReset({ onDone }: { onDone: () => void }) {
       const r = await fetch("/api/auth/pin-reset/confirm", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...identBody(), code: code.trim(), newPin }),
+        body: JSON.stringify({ ...identBody(), code: code.trim(), newPassword }),
       });
       const d = await r.json();
-      if (!r.ok || !d.ok) return setError(d.error ?? "No se pudo restablecer el PIN.");
+      if (!r.ok || !d.ok) return setError(d.error ?? "No se pudo restablecer la contraseña.");
       if (d.staff) {
         setPhase("request");
         setCode("");
-        setNewPin("");
-        setMsg(d.message ?? "PIN actualizado. Iniciá sesión.");
+        setNewPassword("");
+        setMsg(d.message ?? "Contraseña actualizada. Iniciá sesión.");
         return;
       }
       onDone();
@@ -386,11 +403,11 @@ function PinReset({ onDone }: { onDone: () => void }) {
   return (
     <div className="space-y-3">
       <div>
-        <h2 className="font-display text-[26px] font-medium tracking-[-.01em]">{phase === "request" ? "Recuperar el PIN" : "Elegí tu PIN"}</h2>
+        <h2 className="font-display text-[26px] font-medium tracking-[-.01em]">{phase === "request" ? "Recuperar la contraseña" : "Elegí tu contraseña"}</h2>
         <p className="mt-1.5 text-[14px] text-neutral-400">
           {phase === "request"
             ? "Te mandamos un código de un solo uso a tu email o celular."
-            : "Escribí el código que te mandamos y elegí tu PIN nuevo."}
+            : "Escribí el código que te mandamos y elegí tu contraseña nueva."}
         </p>
       </div>
       {phase === "request" ? (
@@ -454,16 +471,19 @@ function PinReset({ onDone }: { onDone: () => void }) {
               className={`${FORM_FIELD} tracking-[0.3em]`}
             />
           </label>
-          <div className="space-y-1.5">
-            <span className={FORM_LABEL}>Nuevo PIN (4 dígitos)</span>
-            <PinBoxes value={newPin} onChange={(v) => setNewPin(v.replace(/\D/g, "").slice(0, 4))} />
-          </div>
+          <PasswordField
+            label="Contraseña nueva"
+            mode="new"
+            value={newPassword}
+            onChange={setNewPassword}
+            context={ident.includes("@") ? { email: ident } : { dni: ident }}
+          />
           <button
             onClick={confirm}
-            disabled={busy || code.length !== 6 || newPin.length !== 4}
+            disabled={busy || code.length !== 6 || passwordIssue(newPassword, ident.includes("@") ? { email: ident } : { dni: ident }) !== null}
             className={PRIMARY}
           >
-            Guardar PIN y entrar
+            Guardar contraseña y entrar
           </button>
           <button onClick={() => setPhase("request")} className={LINK}>
             Pedir otro código
@@ -487,7 +507,7 @@ function PacienteSignup({ orgs, onDone }: { orgs: OrgOpt[]; onDone: () => void }
     coverage: "",
     email: "",
     phone: "",
-    pin: "",
+    password: "",
     organizationId: orgs[0]?.id ?? "",
   });
   const [error, setError] = useState("");
@@ -505,7 +525,7 @@ function PacienteSignup({ orgs, onDone }: { orgs: OrgOpt[]; onDone: () => void }
       const r = await fetch("/api/patients", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...f, organizationId, pin: f.pin.replace(/\D/g, "").slice(0, 4) }),
+        body: JSON.stringify({ ...f, organizationId }),
       });
       const d = await r.json();
       if (!r.ok || !d.ok) return setError(d.error ?? "No se pudo registrar.");
@@ -534,13 +554,16 @@ function PacienteSignup({ orgs, onDone }: { orgs: OrgOpt[]; onDone: () => void }
         <div className="space-y-1.5">
           <label className="block space-y-1.5"><span className={FORM_LABEL}>Email</span><input type="email" value={f.email} onChange={set("email")} aria-describedby="signup-email-help" className={FORM_FIELD} /></label>
           <p id="signup-email-help" className="text-[12px] leading-normal text-neutral-500">
-            Te sirve para entrar y, con el teléfono, para recuperar el PIN. Si el consultorio ya te cargó, tienen que coincidir con los de tu ficha.
+            Te sirve para entrar y, con el teléfono, para recuperar la contraseña. Si el consultorio ya te cargó, tienen que coincidir con los de tu ficha.
           </p>
         </div>
-        <div className="space-y-1.5">
-          <span className={FORM_LABEL}>Elegí un PIN de 4 dígitos</span>
-          <PinBoxes value={f.pin} onChange={(v) => setF({ ...f, pin: v.replace(/\D/g, "").slice(0, 4) })} />
-        </div>
+        <PasswordField
+          label="Elegí una contraseña"
+          mode="new"
+          value={f.password}
+          onChange={(v) => setF({ ...f, password: v })}
+          context={{ dni: f.dni, email: f.email, name: f.fullName, phone: f.phone }}
+        />
         <label className="block space-y-1.5">
           <span className={FORM_LABEL}>Consultorio</span>
           <select value={organizationId} onChange={set("organizationId")} className={FORM_FIELD}>
@@ -562,7 +585,7 @@ function PacienteSignup({ orgs, onDone }: { orgs: OrgOpt[]; onDone: () => void }
           !f.coverage.trim() ||
           !f.email.trim() ||
           !f.phone.trim() ||
-          f.pin.replace(/\D/g, "").length !== 4
+          passwordIssue(f.password, { dni: f.dni, email: f.email, name: f.fullName, phone: f.phone }) !== null
         }
         className={PRIMARY}
       >
@@ -579,7 +602,7 @@ function PacienteSignup({ orgs, onDone }: { orgs: OrgOpt[]; onDone: () => void }
 
 const STEPS = ["El consultorio", "Tu cuenta", "Confirmar"] as const;
 
-function NewOrgWizard({ onDone, onStep }: { onDone: () => void; onStep: (step: number) => void }) {
+function NewOrgWizard({ onDone, onStep }: { onDone: (d?: Done) => void; onStep: (step: number) => void }) {
   const [step, setStepState] = useState(0);
   const setStep = (n: number) => {
     setStepState(n);
@@ -597,7 +620,7 @@ function NewOrgWizard({ onDone, onStep }: { onDone: () => void; onStep: (step: n
     founderEmail: "",
     founderDni: "",
     founderPhone: "",
-    pin: "",
+    password: "",
     founderRole: "recepcion" as FounderRole,
     specialty: "",
     specialtyOther: "",
@@ -614,7 +637,7 @@ function NewOrgWizard({ onDone, onStep }: { onDone: () => void; onStep: (step: n
     emailOk &&
     f.founderDni.replace(/\D/g, "").length >= 7 &&
     f.founderPhone.replace(/\D/g, "").length >= 8 &&
-    /^\d{4}$/.test(f.pin) &&
+    passwordIssue(f.password, { dni: f.founderDni, email: f.founderEmail, name: f.founderName, phone: f.founderPhone }) === null &&
     (f.founderRole === "recepcion" || specialty.length > 1);
 
   async function submit() {
@@ -626,7 +649,6 @@ function NewOrgWizard({ onDone, onStep }: { onDone: () => void; onStep: (step: n
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           ...f,
-          pin: f.pin.replace(/\D/g, "").slice(0, 4),
           specialty: f.founderRole === "medico" ? specialty : undefined,
         }),
       });
@@ -635,7 +657,7 @@ function NewOrgWizard({ onDone, onStep }: { onDone: () => void; onStep: (step: n
         setError(d.error ?? "No se pudo crear.");
         return;
       }
-      onDone();
+      onDone(d);
     } finally {
       setBusy(false);
     }
@@ -679,10 +701,13 @@ function NewOrgWizard({ onDone, onStep }: { onDone: () => void; onStep: (step: n
             <label className="block space-y-1.5"><span className={FORM_LABEL}>Teléfono</span><input value={f.founderPhone} onChange={set("founderPhone")} className={FORM_FIELD} /></label>
           </div>
           <label className="block space-y-1.5"><span className={FORM_LABEL}>Email (para ingresar)</span><input type="email" value={f.founderEmail} onChange={set("founderEmail")} className={FORM_FIELD} /></label>
-          <div className="space-y-1.5">
-            <span className={FORM_LABEL}>Elegí un PIN de 4 dígitos</span>
-            <PinBoxes value={f.pin} onChange={(v) => setF({ ...f, pin: v.replace(/\D/g, "").slice(0, 4) })} />
-          </div>
+          <PasswordField
+            label="Elegí una contraseña"
+            mode="new"
+            value={f.password}
+            onChange={(v) => setF({ ...f, password: v })}
+            context={{ dni: f.founderDni, email: f.founderEmail, name: f.founderName, phone: f.founderPhone }}
+          />
 
           <p className="pt-1 text-[13px] font-medium text-ink">¿Cómo vas a usar la plataforma?</p>
           <div className="grid grid-cols-1 gap-2">

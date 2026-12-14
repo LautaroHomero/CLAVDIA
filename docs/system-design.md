@@ -21,7 +21,7 @@ Además, una vista **Sistema sin IA** que hace las mismas mutaciones a mano.
 - Tres roles con vistas y permisos distintos: profesional, secretaría, paciente.
 - Human-in-the-loop durable (panel de la app) para acciones sensibles.
 - Consulta con dictado: transcripción → nota clínica propuesta → el profesional firma.
-- Caja, precios, ventas y finanzas por consultorio.
+- Caja, prácticas y productos, ventas y finanzas por consultorio.
 - Stock de insumos por lote con vencimiento (FEFO).
 - Avisos al paciente: push (PWA), email, SMS/WhatsApp.
 
@@ -55,7 +55,7 @@ flowchart LR
 
   subgraph Externos
     LLM[Anthropic API<br/>Claude]
-    DB[(Postgres<br/>Supabase)]
+    DB[(Postgres<br/>Neon us-east-1)]
     MAIL[Resend email]
     SMS[Twilio SMS / WhatsApp]
     PUSH[Web Push<br/>VAPID]
@@ -87,7 +87,7 @@ caller, no adentro.
 | Criterio del agente | `src/lib/agent/*.md`, `roles/*.md`, `scribe.md` | Prompts base, por rol y de redacción de notas |
 | Dominio | `src/lib/domain/` | Reglas de negocio: turnos, precios, stock, consulta, notificaciones |
 | Acceso a datos | `src/lib/db/repo.ts`, `billing-repo.ts`, `stock-repo.ts`, `slots.ts` | Queries async con `postgres.js`, siempre filtradas por `organization_id` |
-| Auth | `src/lib/auth/` | Sesión HMAC, PIN scrypt, `Actor`, secreto de cron |
+| Auth | `src/lib/auth/` | Sesión HMAC, contraseña scrypt, `Actor`, secreto de cron |
 | Notificaciones | `src/lib/notify/` | Proveedor elegido por canal; cae a consola sin credenciales |
 
 ## 4. Flujos clave
@@ -154,8 +154,8 @@ perezosa al leer la agenda.
 
 ## 5. Modelo de datos
 
-Postgres en Supabase, un proyecto por entorno. Migraciones versionadas (`NNNN_*.sql`), aplicadas con
-`npm run db:migrate` por el pooler de sesión.
+Postgres en Neon (`aws-us-east-1`, junto a Vercel `iad1`), un branch por entorno. Migraciones versionadas (`NNNN_*.sql`), aplicadas con
+`npm run db:migrate` por la conexión directa.
 
 ```mermaid
 erDiagram
@@ -173,8 +173,8 @@ erDiagram
   appointments ||--o| consultations : origina
   appointments ||--o{ invoices : factura
   organizations ||--o{ pending_requests : aprobaciones
-  organizations ||--o{ price_list_items : precios
-  price_list_items ||--o{ price_history : historial
+  organizations ||--o{ catalog_items : catálogo
+  catalog_items ||--o{ price_history : historial
   organizations ||--o{ sales : ventas
   organizations ||--o{ stock_items : insumos
   stock_items ||--o{ stock_lots : lotes
@@ -197,7 +197,7 @@ erDiagram
 
 ```mermaid
 flowchart TD
-  L[Login: email o DNI + PIN] --> C[Cookie HttpOnly firmada HMAC]
+  L[Login: email o DNI + contraseña] --> C[Cookie HttpOnly firmada HMAC]
   C --> A[Actor: userId, role, patientId?, activeOrg?]
   A --> T[TOOLS_BY_ROLE → activeTools<br/>el modelo no ve lo que no puede usar]
   A --> S[scopePatientId: fuerza patientId del paciente]
@@ -213,7 +213,7 @@ Defensa en capas, ninguna depende del prompt:
 5. **Aprobaciones:** el prompt indica cuándo pedirlas; el código no las fuerza (decisión del challenge).
    Ver riesgos.
 
-Autenticación: PIN de 4 dígitos con scrypt + salt; recuperación con código de un solo uso hasheado
+Autenticación: contraseña (12+ caracteres, política NIST 800-63B) con scrypt versionado; recuperación con código de un solo uso hasheado
 (TTL 10 min, 5 intentos, cooldown 60 s, respuesta idéntica exista o no la cuenta). Producción: la app **no arranca** sin `AUTH_SECRET` fuerte.
 
 ## 7. Agente y control de costo
@@ -229,15 +229,15 @@ Autenticación: PIN de 4 dígitos con scrypt + salt; recuperación con código d
 
 ```mermaid
 flowchart LR
-  DEV[Local<br/>npm run dev] --> SBD[(Supabase clavdia-dev)]
-  TEST[Test] --> SBT[(Supabase clavdia-test)]
-  PROD[Vercel prod] --> SBP[(Supabase prod)]
+  DEV[Local<br/>npm run dev] --> SBD[(Neon branch dev)]
+  TEST[Test] --> SBT[(Neon branch test)]
+  PROD[Vercel prod iad1] --> SBP[(Neon branch main)]
 ```
 
 - El código no conoce el entorno: solo cambia `DATABASE_URL` y `DATABASE_URL_DIRECT`.
-- Usar **pooler** (6543 transacción en runtime, 5432 sesión para migrar). La conexión directa es IPv6-only.
+- Runtime por el **pooler** (host `-pooler`, modo transacción, `prepare: false`); migraciones por la conexión directa.
 - `outputFileTracingIncludes` empaqueta los `.md` del agente en el bundle serverless.
-- **Hoy:** los proyectos Supabase `clavdia-dev` y `clavdia-test` están pausados por inactividad (free tier).
+- Dev y test escalan a cero solos tras 5 min sin uso y vuelven en < 1 s (no se pausan).
 
 ## 9. Trade-offs principales
 
@@ -261,10 +261,10 @@ flowchart LR
 3. **Sin tests automatizados.** Empezar por `scheduling.ts` y el scoping por rol/organización.
 4. **Datos clínicos reales.** Falta auditoría de accesos, cifrado de campos sensibles, retención y
    consentimiento (Ley 25.326 de Argentina; HIPAA/HDS según mercado).
-5. **Autenticación débil para producción.** PIN de 4 dígitos sin rate-limit por IP ni MFA; el reclamo
+5. **Autenticación para producción.** Contraseña fuerte y bloqueo por cuenta/IP, con segundo factor (TOTP + códigos de recuperación) opcional, obligatorio para el equipo con `MFA_REQUIRED=on`; los pacientes todavía no lo tienen; el reclamo
    de ficha por email + teléfono no verifica el canal.
 6. **Fechas como `TEXT`.** Migrar a `timestamptz` evita bugs de zona horaria.
-7. **Free tier de Supabase** se pausa por inactividad: no apto para prod.
+7. **Prod en Neon Launch** solo tiene 7 días de restore: pasar a Scale (30 días) antes de datos reales.
 8. **Reloj simulado** en la jornada del médico; en prod, workflow con `sleep()` y detección real de demoras.
 9. **Contabilidad de tokens solo a `console.info`:** falta métrica agregada y límites por consultorio.
 10. **Migraciones con número repetido** (`0006_consultations` y `0006_org_whatsapp`): conviene un
@@ -274,7 +274,7 @@ flowchart LR
 
 | Etapa | Foco |
 | --- | --- |
-| Ahora | Reactivar Supabase, tests de `scheduling.ts`, política de aprobación en servidor |
+| Ahora | Migrar a Neon, tests de `scheduling.ts`, política de aprobación en servidor |
 | Siguiente | RLS, rate-limit, auditoría de accesos, métricas de tokens por consultorio |
 | Después | Reloj real y cierre de día con workflow, WhatsApp como canal principal, facturación electrónica |
 | Escala | Pooler y réplicas de lectura, cola para notificaciones, particionado de `appointments` por fecha |
@@ -292,13 +292,13 @@ hasta que un consultorio lo pida; agregarlo después es un valor más del mismo 
 ### Modelo
 | Cambio | Detalle |
 | --- | --- |
-| `organizations.patient_booking` | `'off' \| 'open'`, default `'off'` (fail-closed: una clínica nueva no expone horarios hasta decidirlo). |
+| `organizations.patient_booking` | `'off' \| 'open'`, default `'open'` desde `0034` (cualquier paciente puede reservar en un consultorio nuevo; cerrarlo es la excepción). Antes de `0034` nacía en `'off'`. |
 | `provider_settings.patient_booking` | Override opcional por profesional (`NULL` = hereda). Solo puede **restringir**: con la clínica en `off` ningún override abre nada. |
-| `price_list_items` como catálogo de prácticas | Se reutiliza (`kind` = `consulta` \| `tratamiento`) en vez de crear `services`. Se agrega `duration_minutes` y `patient_bookable BOOLEAN` (hay prácticas que solo agenda la secretaría). |
-| `appointments.item_id` | FK a `price_list_items`; `reason` queda como nota libre. El precio deja de deducirse del texto (`priceForReason`) cuando hay `item_id`. |
+| `catalog_items` como catálogo de prácticas | Se reutiliza (`kind` = `consulta` \| `tratamiento`) en vez de crear `services`. Se agrega `duration_minutes` y `patient_bookable BOOLEAN` (hay prácticas que solo agenda la secretaría). |
+| `appointments.item_id` | FK a `catalog_items`; `reason` queda como nota libre. El precio deja de deducirse del texto (`priceForReason`) cuando hay `item_id`. |
 | Slots | Siguen siendo grilla por profesional. Una práctica de N minutos necesita slots contiguos libres; `bookSlot` debe tomarlos en **una sola transacción**. |
 
-Migración `0011_patient_booking.sql` (implementada): solo la política. Las clínicas existentes quedan en `open` (conservan lo que ya hacían) y las nuevas nacen en `off`; los profesionales con `who_can_change = 'staff_only'` pasan a override `off`. El catálogo de prácticas va en `0012_service_catalog.sql` (implementada): `price_list_items.duration_minutes` (NULL = un slot), `price_list_items.patient_bookable` (default `true`) y `appointments.item_id` (NULL = motivo libre / histórico). Una práctica más larga que un slot toma slots contiguos en una sola transacción (`bookSlot`), `cancelAppointmentById` los libera todos, y si una reprogramación falla el turno original se restaura. Sin `itemId` la práctica se deduce del motivo (mismo criterio que el precio), así que `patient_bookable = false` no se esquiva escribiendo el nombre. Búsqueda: `GET /api/search/availability` (solo rol paciente).
+Migración `0011_patient_booking.sql` (implementada): solo la política. Las clínicas existentes quedan en `open` (conservan lo que ya hacían) y las nuevas nacen en `off`; los profesionales con `who_can_change = 'staff_only'` pasan a override `off`. El catálogo de prácticas va en `0012_service_catalog.sql` (implementada): `catalog_items.duration_minutes` (NULL = un slot), `catalog_items.patient_bookable` (default `true`) y `appointments.item_id` (NULL = motivo libre / histórico). Una práctica más larga que un slot toma slots contiguos en una sola transacción (`bookSlot`), `cancelAppointmentById` los libera todos, y si una reprogramación falla el turno original se restaura. Sin `itemId` la práctica se deduce del motivo (mismo criterio que el precio), así que `patient_bookable = false` no se esquiva escribiendo el nombre. Búsqueda: `GET /api/search/availability` (solo rol paciente).
 
 Implementación: `src/lib/domain/booking-policy.ts`, `PATCH /api/organizations/booking` (solo `canAdmin`) y panel en la vista Sistema.
 
@@ -331,8 +331,8 @@ Las queries siguen filtrando por `organization_id`; la búsqueda cruza clínicas
 como una consulta por organización habilitada, no como un `SELECT` global.
 
 ### Login y altas (sin cambios de fondo)
-Los tres roles ya entran con DNI/email + PIN. Pacientes dados de alta desde la clínica quedan sin
-PIN y lo eligen con "Olvidé mi PIN". Lo único nuevo: el copy del alta le avisa al paciente si
+Los tres roles ya entran con DNI/email + contraseña. Pacientes dados de alta desde la clínica quedan sin
+contraseña y la eligen con "Olvidé mi contraseña". Lo único nuevo: el copy del alta le avisa al paciente si
 puede reservar solo (según la política de esa clínica).
 
 ### Pendiente de decidir

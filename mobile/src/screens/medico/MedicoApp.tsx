@@ -1,13 +1,15 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { BackHandler, View } from "react-native";
 import { api } from "../../api";
-import { dayLong } from "../../format";
 import { useSession } from "../../session";
-import type { AgendaEntry, CalendarResponse, MedicoAgenda } from "../../types";
-import { Button, Card, Empty, ErrorText, Loading, Pill, Row, Screen, Section, T, TabBar, TopBar, useAsync, useTheme } from "../../ui";
+import type { AgendaEntry, MedicoAgenda } from "../../types";
+import { Button, Card, Chips, Empty, ErrorText, Loading, Pill, Row, Screen, Section, T, TabBar, TopBar, useAsync, useTheme } from "../../ui";
 import { useFetch } from "../../use-fetch";
 import { AccountButton } from "../Account";
+import { AgendaCalendario } from "./AgendaCalendario";
 import { Consulta, type ConsultaTarget } from "./Consulta";
+import { Agenda as AgendaSemana } from "./Agenda";
+import { AgendaLista } from "./AgendaLista";
 import { Pacientes } from "./Pacientes";
 
 type Tab = "hoy" | "agenda" | "pacientes" | "consulta";
@@ -38,7 +40,7 @@ export function MedicoApp() {
       <TopBar right={<AccountButton />} />
       <View style={{ flex: 1 }}>
         {tab === "hoy" && <Hoy onConsult={(appointmentId) => openConsulta({ appointmentId })} />}
-        {tab === "agenda" && <Agenda />}
+        {tab === "agenda" && <AgendaTab />}
         {tab === "pacientes" && (
           <Pacientes open={patient} onOpen={setPatient} onConsult={(patientId) => openConsulta({ patientId })} />
         )}
@@ -242,37 +244,23 @@ function FlowButtons({
   );
 }
 
-function Agenda() {
-  const { data, error, reload } = useFetch<CalendarResponse>("/api/calendar", 60_000);
+/** Agenda: la persona elige cómo verla (calendario del mes, semana o lista); abre en calendario. */
+function AgendaTab() {
+  const [mode, setMode] = useState<"calendario" | "semana" | "lista">("calendario");
   return (
-    <Screen onRefresh={reload}>
-      <T v="title">Agenda</T>
-      {!!error && !data && <ErrorText>{error}</ErrorText>}
-      {!data && !error && <Loading />}
-      {data && data.days.length === 0 && <Empty>No tenés turnos próximos.</Empty>}
-      {data?.days.map((d) => (
-        <Section key={d.date} title={`${dayLong(`${d.date}T12:00`)} · ${d.items.length} turnos${d.free ? ` · ${d.free} libres` : ""}`}>
-          <Card style={{ gap: 12 }}>
-            {d.items.map((it) => (
-              <Row key={it.id} style={{ alignItems: "flex-start" }}>
-                <T v="body" style={{ width: 54, fontVariant: ["tabular-nums"] }}>
-                  {it.estimated ?? it.time}
-                </T>
-                <View style={{ flex: 1 }}>
-                  <T v="body">
-                    {it.who}
-                    {it.birthday ? " 🎂" : ""}
-                  </T>
-                  <T v="small" muted>
-                    {it.reason}
-                    {it.status === "in-progress" ? " · en atención" : it.status === "completed" ? " · atendido" : ""}
-                  </T>
-                </View>
-              </Row>
-            ))}
-          </Card>
-        </Section>
-      ))}
-    </Screen>
+    <View style={{ flex: 1 }}>
+      <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
+        <Chips
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "calendario", label: "Calendario" },
+            { value: "semana", label: "Semana" },
+            { value: "lista", label: "Lista" },
+          ]}
+        />
+      </View>
+      {mode === "calendario" ? <AgendaCalendario /> : mode === "semana" ? <AgendaSemana /> : <AgendaLista />}
+    </View>
   );
 }

@@ -7,7 +7,7 @@ import { SystemView } from "./system-view";
 import { ConsultaView } from "./consulta/consulta-view";
 import { CajaView } from "./caja-view";
 import { StockView } from "./stock-view";
-import { PreciosView } from "./precios-view";
+import { CatalogView } from "./catalog-view";
 import { HoyView } from "./hoy-view";
 import { BottomBar, MoreView, Sidebar, type Section } from "./staff-nav";
 import { Composer } from "./assistant/composer";
@@ -20,18 +20,19 @@ import { BTN_GHOST, firstName, greeting, Thinking } from "./ui";
 // Staff (médico/a y recepción): menú lateral (en el celular, barra inferior y «Más») y una sola
 // barra para hablarle a Klavdia, fija abajo en Hoy.
 
-const SECTIONS: Section[] = ["hoy", "chat", "agenda", "pacientes", "consulta", "caja", "precios", "stock", "consultorio", "equipo", "perfil", "mas"];
+const SECTIONS: Section[] = ["hoy", "chat", "agenda", "pacientes", "consulta", "caja", "catalogo", "stock", "consultorio", "equipo", "importar", "perfil", "mas"];
 const SECTION_KEY = "clavdia_section";
-/** Por ahora Stock y Equipo son solo para administradores del consultorio. */
-const ADMIN_ONLY: Section[] = ["stock", "equipo"];
+/** Stock, Equipo e Importar datos son solo para administradores del consultorio. */
+const ADMIN_ONLY: Section[] = ["stock", "equipo", "importar"];
 const SECTION_NAME: Partial<Record<Section, string>> = {
   agenda: "Agenda",
   pacientes: "Pacientes",
   caja: "Caja",
-  precios: "Precios",
+  catalogo: "Prácticas y productos",
   stock: "Stock",
   consultorio: "Consultorio",
   equipo: "Equipo",
+  importar: "Importar datos",
   perfil: "Mi perfil",
   mas: "Más",
 };
@@ -55,6 +56,9 @@ export function StaffShell({
   const [consultaPatient, setConsultaPatient] = useState<string | null>(null);
   // Ficha a abrir al entrar en Pacientes ("Ver ficha" desde Hoy). Se olvida al navegar a otra sección.
   const [fichaId, setFichaId] = useState<string | null>(null);
+  // Consulta empezada y sin firmar: no se puede salir de Consulta hasta terminarla.
+  const [consultaBusy, setConsultaBusy] = useState(false);
+  const [blocked, setBlocked] = useState(false);
   const [approvals, refreshApprovals] = usePoll<ApprovalsData>("/api/approvals", 3000);
   const pendingCount = approvals?.pending.length ?? 0;
   // Ciudad del consultorio, debajo de su nombre en el selector.
@@ -86,7 +90,25 @@ export function StaffShell({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al montar: restaura la sección guardada
   }, []);
 
+  useEffect(() => {
+    if (!consultaBusy) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [consultaBusy]);
+
+  useEffect(() => {
+    if (!blocked) return;
+    const t = setTimeout(() => setBlocked(false), 5000);
+    return () => clearTimeout(t);
+  }, [blocked]);
+
   function go(s: Section) {
+    if (section === "consulta" && consultaBusy && s !== "consulta") {
+      setBlocked(true);
+      return;
+    }
+    setBlocked(false);
     setFichaId(null);
     setSection(s);
     try {
@@ -128,14 +150,17 @@ export function StaffShell({
               onAppointmentChange={setConsultaAppt}
               patientId={consultaPatient}
               onPatientOpened={() => setConsultaPatient(null)}
+              onInProgressChange={setConsultaBusy}
             />
           )}
-          {(section === "agenda" || section === "pacientes" || section === "equipo" || section === "consultorio" || section === "perfil") && (
+          {(section === "agenda" || section === "pacientes" || section === "equipo" || section === "consultorio" || section === "importar" || section === "perfil") && (
             <SystemView
               actor={actor}
               section={section}
               patientId={fichaId}
-              onOpenPrecios={() => go("precios")}
+              onOpenCatalog={() => go("catalogo")}
+              onImport={() => go("importar")}
+              onGoPatients={() => go("pacientes")}
               onLogout={onLogout}
               onNewConsulta={(id) => {
                 setConsultaAppt(null);
@@ -145,7 +170,7 @@ export function StaffShell({
             />
           )}
           {section === "caja" && <CajaView actor={actor} />}
-          {section === "precios" && <PreciosView actor={actor} />}
+          {section === "catalogo" && <CatalogView actor={actor} />}
           {section === "stock" && isAdmin && <StockView actor={actor} />}
           {section === "mas" && <MoreView actor={actor} aiEnabled={aiEnabled} city={city} go={go} />}
         </main>
@@ -185,6 +210,11 @@ export function StaffShell({
           </div>
         )}
 
+        {blocked && (
+          <div role="alert" className="fixed inset-x-4 bottom-20 z-50 mx-auto max-w-[420px] rounded-xl bg-fg px-4 py-3 text-[13.5px] text-bg shadow-lg lg:bottom-6">
+            Hay una consulta sin terminar. Redactá la nota y firmala para poder ir a otra sección.
+          </div>
+        )}
         <BottomBar actor={actor} aiEnabled={aiEnabled} section={section} pending={pendingCount} go={go} />
       </div>
     </div>

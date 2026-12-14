@@ -1,5 +1,5 @@
 import { chargesList, createCharge, type ChargeKind, type ChargeMethod, type LineInput } from "@/lib/domain/charges";
-import { actorOr401, bodyOf, respond } from "../prices/_http";
+import { actorOr401, bodyOf, respond } from "../catalog/_http";
 
 /** Cobros de un rango: `?from=AAAA-MM-DD&to=AAAA-MM-DD` (por defecto, hoy). */
 export async function GET(req: Request) {

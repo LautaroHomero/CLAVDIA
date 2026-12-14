@@ -10,7 +10,8 @@ import {
   setOrgAdmin,
   userEmailTaken,
 } from "@/lib/db/repo";
-import { hashPin } from "@/lib/auth/pin";
+import { checkPassword, hashPassword } from "@/lib/auth/password";
+import { mfaRequiredFor } from "@/lib/auth/mfa";
 import { hydrateActor } from "@/lib/auth/actor";
 import { sessionSetCookie, signSession, type SessionClaims } from "@/lib/auth/session";
 import type { StaffRole } from "@/lib/domain/types";
@@ -51,7 +52,7 @@ export async function POST(req: Request) {
     founderRole?: "recepcion" | "medico";
     specialty?: string;
     roomLabel?: string;
-    pin?: string;
+    password?: string;
   };
 
   const orgName = body.orgName?.trim();
@@ -60,11 +61,11 @@ export async function POST(req: Request) {
   const founderDni = body.founderDni?.trim();
   const founderPhone = body.founderPhone?.trim();
   const founderRole: StaffRole = body.founderRole === "medico" ? "medico" : "recepcion";
-  const pin = body.pin?.trim();
+  const password = body.password;
 
-  if (!orgName || !founderName || !founderEmail || !founderDni || !founderPhone || !pin) {
+  if (!orgName || !founderName || !founderEmail || !founderDni || !founderPhone || !password) {
     return Response.json(
-      { ok: false, error: "Completá el consultorio, tu nombre, DNI, email, teléfono y un PIN." },
+      { ok: false, error: "Completá el consultorio, tu nombre, DNI, email, teléfono y una contraseña." },
       { status: 400 },
     );
   }
@@ -74,9 +75,8 @@ export async function POST(req: Request) {
   if (founderPhone.replace(/\D/g, "").length < 8) {
     return Response.json({ ok: false, error: "El teléfono no parece válido." }, { status: 400 });
   }
-  if (!/^\d{4}$/.test(pin)) {
-    return Response.json({ ok: false, error: "El PIN tiene que ser de 4 dígitos." }, { status: 400 });
-  }
+  const policy = checkPassword(password, { dni: founderDni, email: founderEmail, name: founderName, phone: founderPhone });
+  if (!policy.ok) return Response.json({ ok: false, error: policy.error }, { status: 400 });
   if (founderRole === "medico" && !body.specialty?.trim()) {
     return Response.json(
       { ok: false, error: "Indicá tu especialidad o profesión." },
@@ -90,7 +90,7 @@ export async function POST(req: Request) {
   // "adoptar" la existente (eso emitiría una sesión con la cuenta de otra persona).
   if (await getUserByDni(founderDni)) {
     return Response.json(
-      { ok: false, error: "Ya hay una cuenta con ese DNI. Iniciá sesión con ella o recuperá tu PIN." },
+      { ok: false, error: "Ya hay una cuenta con ese DNI. Iniciá sesión con ella o recuperá tu contraseña." },
       { status: 409 },
     );
   }
@@ -108,7 +108,7 @@ export async function POST(req: Request) {
     phone: body.phone,
     hours: body.hours,
   });
-  const { hash, salt } = hashPin(pin);
+  const passwordHash = await hashPassword(password);
 
   let userId: string;
   try {
@@ -121,8 +121,7 @@ export async function POST(req: Request) {
         phone: founderPhone,
         specialty: body.specialty!.trim(),
         roomLabel: body.roomLabel?.trim() || "Consultorio 1",
-        pinHash: hash,
-        pinSalt: salt,
+        passwordHash,
         canAdmin: true, // founder keeps admin rights even as a professional
       });
       userId = res.userId;
@@ -131,8 +130,7 @@ export async function POST(req: Request) {
         name: founderName,
         email: founderEmail,
         role: "recepcion",
-        pinHash: hash,
-        pinSalt: salt,
+        passwordHash,
         dni: founderDni,
         phone: founderPhone,
       });
@@ -162,8 +160,14 @@ export async function POST(req: Request) {
   }
 
   const claims: SessionClaims = { userId, role: founderRole, activeOrgId: org.id };
+  // Quien funda el consultorio es del equipo: antes de usar nada activa el segundo factor.
   return Response.json(
-    { ok: true, actor: await hydrateActor(claims), organization: { id: org.id, name: org.name } },
+    {
+      ok: true,
+      actor: await hydrateActor(claims),
+      organization: { id: org.id, name: org.name },
+      ...(mfaRequiredFor(founderRole) ? { mfaSetupRequired: true } : {}),
+    },
     { headers: { "Set-Cookie": sessionSetCookie(signSession(claims)) } },
   );
 }

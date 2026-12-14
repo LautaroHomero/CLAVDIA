@@ -1,5 +1,6 @@
 import { getUser, membershipsForUser, patientOrgs } from "@/lib/db/repo";
 import type { Actor, Provider } from "@/lib/domain/types";
+import { mfaRequiredFor } from "./mfa";
 import { claimsFromRequest, type SessionClaims } from "./session";
 
 /** Turns the signed session claims into the full Actor (memberships, org names…). */
@@ -11,8 +12,13 @@ export async function hydrateActor(claims: SessionClaims | null): Promise<Actor 
     claims.role === "paciente" ? Promise.resolve(null) : membershipsForUser(claims.userId),
   ]);
   if (!user) return null;
-  // Sesión revocada (cambio de PIN / cierre global). Cookies viejas sin `iat` también caen.
+  // Sesión revocada (cambio de contraseña / cierre global). Cookies viejas sin `iat` también caen.
   if (user.sessionsValidAfter && (claims.iat ?? 0) < user.sessionsValidAfter) return null;
+
+  // Equipo sin segundo factor: sesión sin valor. Alcanza con que la contraseña sola ya no abra nada;
+  // quien tenga una cookie de antes tiene que volver a entrar y activarlo. Los pasos de activación
+  // (/api/auth/mfa/*) leen la cookie directamente, no pasan por acá.
+  if (user.role !== "paciente" && !user.mfaEnabled && mfaRequiredFor(user.role)) return null;
 
   if (user.role === "paciente") {
     if (!user.patientId) return null;

@@ -49,6 +49,8 @@ export interface User {
   patientId?: string;
   /** Ms epoch: las sesiones emitidas antes de este momento están revocadas. */
   sessionsValidAfter?: number;
+  /** Segundo factor activado (TOTP). */
+  mfaEnabled?: boolean;
 }
 
 /**
@@ -96,7 +98,7 @@ export interface Appointment {
   start: ISODateTime;
   durationMinutes: number;
   reason: string;
-  /** Práctica elegida del catálogo (price_list_items); undefined = motivo libre / turno histórico. */
+  /** Práctica elegida del catálogo (catalog_items); undefined = motivo libre / turno histórico. */
   itemId?: string;
   status: AppointmentStatus;
   price: number; // ARS, resolved at scheduling time
@@ -124,7 +126,7 @@ export interface Provider {
   active: boolean; // false = dado de baja: fuera de la agenda, historial intacto
 }
 
-export interface PriceItem {
+export interface CatalogItem {
   id: string;
   label: string;
   amount: number;

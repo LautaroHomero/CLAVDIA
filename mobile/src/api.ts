@@ -11,8 +11,10 @@ import Constants from "expo-constants";
 function baseUrl(): string {
   const env = process.env.EXPO_PUBLIC_API_URL;
   if (env) return env.replace(/\/$/, "");
-  const host = Constants.expoConfig?.hostUri?.split(":")[0];
-  return __DEV__ && host ? `http://${host}:3000` : "";
+  if (!__DEV__) return "";
+  // Sin hostUri (build de debug abierta sin pasar por el CLI de Expo, p. ej. en el simulador): localhost.
+  const host = Constants.expoConfig?.hostUri?.split(":")[0] ?? "localhost";
+  return `http://${host}:3000`;
 }
 const BASE = baseUrl();
 
