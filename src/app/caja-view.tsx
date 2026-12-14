@@ -8,6 +8,8 @@ import { BTN, BTN_DARK } from "./system-shared";
 import { BIG, Page } from "./page-ui";
 import { ars, send } from "./catalog-view";
 import { ChargeDialog, METHOD_LABEL } from "./charge-form";
+import { ExpenseDialog } from "./expense-form";
+import { EXPENSE_CATEGORIES } from "@/lib/domain/expense-categories";
 import { Pill, SECTION_TITLE } from "./ui";
 
 interface ChargeRow {
@@ -25,6 +27,28 @@ interface ChargeRow {
   voidReason: string | null;
   lines: { name: string; quantity: number; listPrice: number | null; amount: number }[];
 }
+interface ExpenseRow {
+  id: string;
+  date: string;
+  category: string;
+  description: string;
+  amount: number;
+  method: string;
+  providerName: string | null;
+  status: "paid" | "voided";
+  createdByName: string;
+  voidReason: string | null;
+}
+interface MonthResult {
+  month: string;
+  income: number;
+  expenses: number;
+  net: number;
+  byCategory: { category: string; label: string; total: number }[];
+}
+const CATEGORY_LABEL: Record<string, string> = Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c.id, c.label]));
+const signed = (n: number) => (n < 0 ? `−${ars(-n)}` : ars(n));
+
 interface LinkRow {
   id: string;
   kind: "cobro" | "seña";
@@ -63,6 +87,14 @@ export function CajaView({ actor }: { actor: Actor }) {
   const [pending, refreshPending] = usePoll<{ ok: boolean; pending: Pending[] }>("/api/charges/pending", 15000);
   const [links, refreshLinks] = usePoll<{ ok: boolean; links: LinkRow[] }>("/api/payments/links", 15000);
   const [canVoid, setCanVoid] = useState(false);
+  // Gastos: los manejan los mismos que anulan cobros (canEditCatalog); el resultado del mes, solo el admin.
+  const [expenses, refreshExpenses] = usePoll<{ ok: boolean; expenses: ExpenseRow[] }>(
+    canVoid && date ? `/api/expenses?from=${date}&to=${date}` : null,
+    30000,
+  );
+  const isAdmin = Boolean(actor.activeOrg?.canAdmin);
+  const [month, refreshMonth] = usePoll<{ ok: boolean; result: MonthResult }>(isAdmin ? "/api/finance/result" : null, 60000);
+  const [expenseOpen, setExpenseOpen] = useState(false);
   const [dialog, setDialog] = useState<{ appointmentId?: string; who?: string } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
@@ -80,6 +112,8 @@ export function CajaView({ actor }: { actor: Actor }) {
     refreshCharges();
     refreshPending();
     refreshLinks();
+    refreshExpenses();
+    refreshMonth();
   };
 
   const r = data?.report;
@@ -88,6 +122,8 @@ export function CajaView({ actor }: { actor: Actor }) {
   const toCollect = pend.reduce((a, p) => a + Math.max(p.expected - p.deposits, 0), 0);
   const list = charges?.charges ?? [];
   const openLinks = links?.links ?? [];
+  const spent = expenses?.expenses ?? [];
+  const spentTotal = spent.filter((e) => e.status === "paid").reduce((n, e) => n + e.amount, 0);
   const byProvider = r?.providers.filter((p) => p.revenue > 0 || p.attendedCount > 0) ?? [];
   const day = date ? new Date(`${date}T12:00:00`).toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" }).replace(",", "") : "";
 
@@ -113,6 +149,11 @@ export function CajaView({ actor }: { actor: Actor }) {
               {data.closed ? "Volver a cerrar" : "Cerrar caja"}
             </button>
           )}
+          {canVoid && (
+            <button type="button" className={`${BTN} ${BIG}`} onClick={() => setExpenseOpen(true)}>
+              Registrar gasto
+            </button>
+          )}
           <button type="button" className={`${BTN_DARK} ${BIG}`} onClick={() => setDialog({})}>
             Registrar cobro
           </button>
@@ -126,6 +167,16 @@ export function CajaView({ actor }: { actor: Actor }) {
           onClose={() => setDialog(null)}
           onDone={(m) => {
             setDialog(null);
+            done(m);
+          }}
+        />
+      )}
+
+      {expenseOpen && (
+        <ExpenseDialog
+          onClose={() => setExpenseOpen(false)}
+          onDone={(m) => {
+            setExpenseOpen(false);
             done(m);
           }}
         />
@@ -192,9 +243,47 @@ export function CajaView({ actor }: { actor: Actor }) {
                   </div>
                 )}
               </section>
+
+              {canVoid && (
+                <section className="flex flex-col gap-1.5">
+                  <h3 className={SECTION_TITLE}>Gastos de hoy · {spent.filter((e) => e.status === "paid").length}</h3>
+                  {spent.length === 0 ? (
+                    <p className="text-[13px] text-neutral-400">
+                      No se cargó ningún gasto hoy. Alquiler, insumos, sueldos o servicios: «Registrar gasto».
+                    </p>
+                  ) : (
+                    <div className={LIST}>
+                      {spent.map((e) => (
+                        <ExpenseLineView key={`${e.id}:${e.status}`} e={e} onDone={done} />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
             </div>
 
             <div className="flex flex-col gap-6">
+              {canVoid && (
+                <Totals
+                  title="Resultado de hoy"
+                  rows={[
+                    ["Cobrado", ars(r.clinicRevenue)],
+                    ["Gastos", ars(spentTotal)],
+                    ["Neto", signed(r.clinicRevenue - spentTotal)],
+                  ]}
+                />
+              )}
+              {month?.result && (
+                <Totals
+                  title={`Este mes · ${monthLabel(month.result.month)}`}
+                  rows={[
+                    ["Ingresos", ars(month.result.income)],
+                    ["Gastos", ars(month.result.expenses)],
+                    ["Resultado", signed(month.result.net)],
+                    ...month.result.byCategory.map((c) => [`· ${c.label}`, ars(c.total)]),
+                  ]}
+                />
+              )}
               {r.byMethod.length > 0 && (
                 <Totals title="Por medio de pago" rows={r.byMethod.map((m) => [METHOD_LABEL[m.method] ?? m.method, ars(m.total)])} />
               )}
@@ -297,6 +386,41 @@ function ChargeLineView({ c, canVoid, onDone }: { c: ChargeRow; canVoid: boolean
             if (!reason?.trim()) return;
             const r = await send(`/api/charges/${c.id}/void`, "POST", { reason });
             onDone(r.ok ? "Cobro anulado." : r.error ?? "No se pudo anular.");
+          }}
+        >
+          Anular
+        </button>
+      )}
+    </div>
+  );
+}
+
+const monthLabel = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString("es-AR", { month: "long" });
+
+function ExpenseLineView({ e, onDone }: { e: ExpenseRow; onDone: (m: string) => void }) {
+  const voided = e.status === "voided";
+  return (
+    <div className={`flex flex-wrap items-center gap-3 py-3 text-[13.5px] ${voided ? "opacity-50" : ""}`}>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate">
+          {CATEGORY_LABEL[e.category] ?? e.category}
+          {e.description && <span className="text-neutral-500"> · {e.description}</span>}
+        </span>
+        <span className="truncate text-[12px] text-neutral-500">
+          {[METHOD_LABEL[e.method] ?? e.method, e.providerName, `cargó ${e.createdByName}`, voided ? `anulado${e.voidReason ? `: ${e.voidReason}` : ""}` : ""]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </span>
+      <span className={`tabular-nums ${voided ? "line-through" : ""}`}>−{ars(e.amount)}</span>
+      {!voided && (
+        <button
+          className={BTN}
+          onClick={async () => {
+            const reason = prompt("Motivo de la anulación (ej. se cargó dos veces, importe equivocado)");
+            if (!reason?.trim()) return;
+            const res = await send(`/api/expenses/${e.id}/void`, "POST", { reason });
+            onDone(res.ok ? "Gasto anulado." : (res.error ?? "No se pudo anular."));
           }}
         >
           Anular
