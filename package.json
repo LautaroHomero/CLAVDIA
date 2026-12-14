@@ -14,6 +14,8 @@
     "evidence:ingest": "tsx scripts/evidence-ingest.mts",
     "evidence:eval": "tsx scripts/evidence-eval.mts",
     "db:photos-to-storage": "tsx scripts/photos-to-storage.mts",
+    "evidence:ingest": "tsx scripts/evidence-ingest.mts",
+    "evidence:eval": "tsx scripts/evidence-eval.mts",
     "push:test": "tsx scripts/push-test.mts",
     "user:set-pin": "tsx scripts/set-pin.mts",
     "db:encrypt": "tsx scripts/encrypt-existing.mts",
