@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
+import { apiUrl } from "../../api";
 import { View } from "react-native";
 import { dayLong, firstName, hm, parseLocal } from "../../format";
 import { pushState, registerForPush, type PushState } from "../../notifications";
 import { useSession } from "../../session";
 import type { Indication, PatientAgenda } from "../../types";
-import { Button, Card, ErrorText, Loading, Pill, Row, Screen, T } from "../../ui";
+import { Button, Card, ErrorText, Loading, Pill, Row, Screen, T, useAsync } from "../../ui";
 import { useFetch } from "../../use-fetch";
+import { CloseVisit, DayActions, DepositCard, openExternal, WaitlistButton } from "./actions";
 
 function useNow(ms = 30_000) {
   const [now, setNow] = useState(Date.now());
@@ -75,6 +77,17 @@ export function Inicio({
         <T v="small" muted>
           {note}
         </T>
+        {mins <= 0 && !data.inProgress && <CloseVisit appointmentId={data.appointmentId} onChanged={() => void reload()} />}
+        {!data.inProgress && (
+          <DayActions
+            key={data.appointmentId}
+            appointmentId={data.appointmentId}
+            onTheWay={Boolean(data.onTheWay)}
+            arrived={Boolean(data.arrived)}
+            canCancel={Boolean(data.canCancel)}
+            onChanged={() => void reload()}
+          />
+        )}
       </Card>
     );
   } else if (data && data.next) {
@@ -90,6 +103,8 @@ export function Inicio({
         <T v="small" muted>
           El día del turno ves acá cuánto falta y si hay demora.
         </T>
+        {!!data.next.link && <ConfirmLink link={data.next.link} />}
+        <WaitlistButton organizationId={data.next.organizationId} appointmentId={data.next.appointmentId} />
       </Card>
     );
   } else if (data) {
@@ -110,6 +125,9 @@ export function Inicio({
     <Screen onRefresh={reload}>
       <T v="title">Hola, {actor ? firstName(actor.name) : ""}!</T>
       {!!error && !data && <ErrorText>{error}</ErrorText>}
+      {(data?.pendingDeposits ?? []).map((p) => (
+        <DepositCard key={p.appointmentId} p={p} />
+      ))}
       {card}
       {notices.map((n, i) => (
         <Card key={i}>
@@ -133,6 +151,18 @@ export function Inicio({
       )}
       <PushCard />
     </Screen>
+  );
+}
+
+/** Link de un toque del recordatorio: confirmar, avisar que no puede ir y contarle al médico cómo está. */
+function ConfirmLink({ link }: { link: string }) {
+  // Sin APP_URL en el servidor el link viene relativo: se completa con la URL del backend.
+  const open = useAsync(async () => openExternal(/^https?:/.test(link) ? link : apiUrl(link)));
+  return (
+    <View style={{ gap: 6, marginTop: 4 }}>
+      <Button title="Confirmar o contarle al médico cómo estás" loading={open.busy} onPress={() => void open.run()} />
+      {!!open.error && <ErrorText>{open.error}</ErrorText>}
+    </View>
   );
 }
 

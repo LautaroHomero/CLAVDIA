@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { BackHandler, View } from "react-native";
+import { api } from "../../api";
 import { dayLong } from "../../format";
 import { useSession } from "../../session";
 import type { AgendaEntry, CalendarResponse, MedicoAgenda } from "../../types";
-import { Button, Card, Empty, ErrorText, Loading, Pill, Row, Screen, Section, T, TabBar, TopBar, useTheme } from "../../ui";
+import { Button, Card, Empty, ErrorText, Loading, Pill, Row, Screen, Section, T, TabBar, TopBar, useAsync, useTheme } from "../../ui";
 import { useFetch } from "../../use-fetch";
 import { AccountButton } from "../Account";
 import { Consulta, type ConsultaTarget } from "./Consulta";
@@ -102,8 +103,35 @@ function Hoy({ onConsult }: { onConsult: (appointmentId: string) => void }) {
         </T>
       </Card>
 
-      {data.inAttention && <EntryCard label="En atención" e={data.inAttention} onConsult={onConsult} />}
-      {data.next && <EntryCard label="Próximo" e={data.next} briefing={!data.inAttention ? data.briefing : null} onConsult={data.inAttention ? undefined : onConsult} />}
+      {data.inAttention && (
+        <EntryCard label="En atención" e={data.inAttention} onConsult={onConsult}>
+          <FlowButtons
+            buttons={[{ to: "completed", title: "Terminé · atendido" }]}
+            appointmentId={data.inAttention.appointmentId}
+            onDone={reload}
+          />
+        </EntryCard>
+      )}
+      {data.next && (
+        <EntryCard
+          label="Próximo"
+          e={data.next}
+          briefing={!data.inAttention ? data.briefing : null}
+          onConsult={data.inAttention ? undefined : onConsult}
+        >
+          {!data.inAttention && (
+            <FlowButtons
+              buttons={[
+                { to: "in-progress", title: "Hacer pasar" },
+                // Desde la sala de espera ya no es "ausente": se fue.
+                data.next.waitingSince ? { to: "left", title: "Se fue" } : { to: "no-show", title: "No vino" },
+              ]}
+              appointmentId={data.next.appointmentId}
+              onDone={reload}
+            />
+          )}
+        </EntryCard>
+      )}
       {!data.inAttention && !data.next && <Empty>No quedan pacientes por hoy.</Empty>}
 
       {data.upcoming.length > 0 && (
@@ -138,11 +166,13 @@ function EntryCard({
   e,
   briefing,
   onConsult,
+  children,
 }: {
   label: string;
   e: AgendaEntry;
   briefing?: string | null;
   onConsult?: (appointmentId: string) => void;
+  children?: ReactNode;
 }) {
   return (
     <Card>
@@ -165,7 +195,50 @@ function EntryCard({
         </T>
       )}
       {onConsult && <Button title="Abrir consulta" onPress={() => onConsult(e.appointmentId)} style={{ marginTop: 4 }} />}
+      {children}
     </Card>
+  );
+}
+
+type FlowTo = "in-progress" | "completed" | "no-show" | "left";
+
+/** Mueve el turno por el flujo del día (mismo endpoint que recepción); las transiciones las valida el servidor. */
+function FlowButtons({
+  appointmentId,
+  buttons,
+  onDone,
+}: {
+  appointmentId: string;
+  buttons: { to: FlowTo; title: string }[];
+  onDone: () => Promise<unknown> | void;
+}) {
+  const [busyTo, setBusyTo] = useState<FlowTo | null>(null);
+  const move = useAsync(async (to: FlowTo) => {
+    setBusyTo(to);
+    try {
+      await api(`/api/appointments/${appointmentId}/flow`, { method: "POST", body: { to } });
+      await onDone();
+    } finally {
+      setBusyTo(null);
+    }
+  });
+  return (
+    <View style={{ gap: 6 }}>
+      <Row>
+        {buttons.map((b, i) => (
+          <Button
+            key={b.to}
+            title={b.title}
+            kind={i === 0 ? "primary" : "ghost"}
+            loading={busyTo === b.to}
+            disabled={move.busy}
+            onPress={() => void move.run(b.to)}
+            style={{ flex: 1, height: 44 }}
+          />
+        ))}
+      </Row>
+      {!!move.error && <ErrorText>{move.error}</ErrorText>}
+    </View>
   );
 }
 

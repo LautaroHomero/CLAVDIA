@@ -4,8 +4,8 @@ App nativa para **pacientes** y **profesionales**. La secretaría sigue en la we
 
 | Rol | Pestañas |
 | --- | --- |
-| Paciente | **Inicio** (turno de hoy con demora en vivo, o el próximo) · **Turnos** (lista, cancelar, sacar turno) · **Indicaciones** · **Historial** |
-| Profesional | **Hoy** (reloj del consultorio, en atención, próximo con briefing, sala de espera, "Abrir consulta") · **Agenda** (próximos días, huecos libres) · **Pacientes** (buscar, ficha, historia clínica firmada) · **Consulta** (grabar, transcribir, revisar la nota y firmar) |
+| Paciente | **Inicio** (turno de hoy con demora en vivo, «Estoy en camino», cancelar, «ya me atendieron / no pude ir»; o el próximo con el link para confirmar y la pre-consulta, y «avisame si se libera antes»; seña pendiente con pago en Mercado Pago) · **Turnos** (próximos con cambiar horario y cancelar según la política del profesional, pedidos en revisión, anteriores, sacar turno con seña y lista de espera) · **Indicaciones** · **Historial** (+ con qué consultorios comparte su historia) |
+| Profesional | **Hoy** (reloj del consultorio, en atención, próximo con briefing, sala de espera, "Abrir consulta", hacer pasar / terminé / no vino) · **Agenda** (próximos días, huecos libres) · **Pacientes** (buscar, ficha, historia clínica firmada) · **Consulta** (grabar, transcribir, revisar la nota y firmar) |
 
 Habla con el mismo backend Next.js que la web, con el token de sesión en `Authorization: Bearer`.
 No hay lógica de negocio en la app: reservar, cancelar y la política de reserva se resuelven en el servidor.
