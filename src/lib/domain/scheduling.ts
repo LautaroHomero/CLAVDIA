@@ -32,7 +32,7 @@ import {
   replacePatientNotice,
   setAppointmentPrice,
 } from "@/lib/db/repo";
-import { getPriceItem } from "@/lib/db/billing-repo";
+import { getCatalogItem } from "@/lib/db/billing-repo";
 import { carryConsultationLink } from "@/lib/db/records-repo";
 import { offerFreedSlot } from "@/lib/domain/waitlist";
 import type { Appointment } from "@/lib/domain/types";
@@ -109,7 +109,7 @@ export async function bookAppointment(args: {
   const slot = await getSlot(args.slotId);
   if (!slot) return { ok: false, error: msg.slotMissing };
   if (slot.taken) return { ok: false, error: msg.slotTaken(whenLabel(slot.start, todayIso())) };
-  const item = args.itemId ? await getPriceItem(args.organizationId, args.itemId) : undefined;
+  const item = args.itemId ? await getCatalogItem(args.organizationId, args.itemId) : undefined;
   if (args.itemId && (!item || !item.active || (item.providerId && item.providerId !== slot.providerId))) {
     return { ok: false, error: "Esa práctica no está disponible con este profesional." };
   }

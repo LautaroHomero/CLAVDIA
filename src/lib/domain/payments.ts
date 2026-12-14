@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { authSecret } from "@/lib/auth/session";
-import { getPriceItem, catalogItemForReason } from "@/lib/db/billing-repo";
+import { getCatalogItem, catalogItemForReason } from "@/lib/db/billing-repo";
 import {
   cancelIntent,
   claimIntent,
@@ -234,7 +234,7 @@ export async function startBookingDeposit(appt: Appointment, patientName: string
   }
   const holdUntil = shiftIso(realNowIso(), HOLD_MINUTES);
   await setPaymentHold(appt.id, holdUntil);
-  const item = (appt.itemId ? await getPriceItem(appt.organizationId, appt.itemId) : undefined) ?? (await catalogItemForReason(appt.providerId, appt.reason));
+  const item = (appt.itemId ? await getCatalogItem(appt.organizationId, appt.itemId) : undefined) ?? (await catalogItemForReason(appt.providerId, appt.reason));
   const line: ChargeLine = {
     itemId: item?.id ?? null,
     name: item?.name ?? (appt.reason || "Consulta"),

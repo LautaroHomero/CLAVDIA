@@ -13,10 +13,10 @@ mock.module("@/lib/db/charges-repo", {
     ...stubs(["chargesForAppointment", "financeSummary", "getCharge", "insertCharge", "listCharges", "listPendingCollections", "markChargeVoided"]),
   },
 });
-mock.module("@/lib/db/billing-repo", { namedExports: stubs(["catalogItemForReason", "getPriceItem"]) });
+mock.module("@/lib/db/billing-repo", { namedExports: stubs(["catalogItemForReason", "getCatalogItem"]) });
 mock.module("@/lib/db/repo", { namedExports: stubs(["getAppointment", "getProvider", "patientInOrg"]) });
 mock.module("@/lib/db/stock-repo", { namedExports: stubs(["consumeStockFefo", "getStockItem", "restoreStockForCharge"]) });
-mock.module("@/lib/domain/billing", { namedExports: stubs(["canEditPrices"]) });
+mock.module("@/lib/domain/billing", { namedExports: stubs(["canEditCatalog"]) });
 mock.module("@/lib/domain/scheduling", { namedExports: stubs(["moveAppointmentFlow"]) });
 
 let m: typeof import("@/lib/domain/charges");

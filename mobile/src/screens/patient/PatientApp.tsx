@@ -1,6 +1,7 @@
 import * as SecureStore from "expo-secure-store";
 import { useCallback, useEffect, useState } from "react";
 import { BackHandler, View } from "react-native";
+import { scheduleMedReminders } from "../../med-reminders";
 import { syncReminders } from "../../notifications";
 import type { Indication } from "../../types";
 import { TabBar, TopBar, useTheme } from "../../ui";
@@ -40,7 +41,7 @@ export function PatientApp() {
 
   // Recordatorios locales al día: al abrir y cada vez que cambia un turno.
   useEffect(() => {
-    void syncReminders();
+    void syncReminders().then(() => scheduleMedReminders());
   }, [version]);
 
   // Botón "atrás" de Android: cierra la reserva, después vuelve a Inicio, después sale.

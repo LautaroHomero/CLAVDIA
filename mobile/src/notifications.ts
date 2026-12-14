@@ -100,7 +100,11 @@ export async function scheduleLocalReminders(
   try {
     if ((await pushState()) !== "on") return;
     await ensureChannel();
-    await Notifications.cancelAllScheduledNotificationsAsync();
+    // Solo los avisos de turnos: los de medicación (med-*) se manejan en med-reminders.ts.
+    const prev = await Notifications.getAllScheduledNotificationsAsync();
+    await Promise.all(
+      prev.filter((n) => n.identifier.startsWith("turno-")).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)),
+    );
     const now = Date.now();
     // iOS guarda hasta 64 notificaciones locales; con los próximos 20 turnos sobra.
     const upcoming = appts.filter((a) => a.status === "scheduled").slice(0, 20);

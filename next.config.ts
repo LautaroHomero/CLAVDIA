@@ -3,11 +3,12 @@ import { withWorkflow } from "workflow/next";
 
 const isDev = process.env.NODE_ENV !== "production";
 
-// Fotos de evolución: el navegador las lee y las sube directo al bucket privado de Supabase con URLs firmadas,
+// Fotos de evolución: el navegador las lee y las sube directo al bucket privado de Cloudflare R2 con URLs firmadas,
 // así que ese (y solo ese) origen se agrega a img-src y connect-src.
 const storageOrigin = (() => {
   try {
-    return process.env.SUPABASE_URL ? new URL(process.env.SUPABASE_URL).origin : "";
+    if (process.env.R2_ENDPOINT) return new URL(process.env.R2_ENDPOINT).origin;
+    return process.env.R2_ACCOUNT_ID ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : "";
   } catch {
     return "";
   }
@@ -45,7 +46,7 @@ const nextConfig: NextConfig = {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
   // Permite abrir el dev server desde el celular por un túnel HTTPS (cloudflared) para probar la PWA y el push.
-  allowedDevOrigins: ["*.trycloudflare.com"],
+  allowedDevOrigins: ["*.trycloudflare.com", "192.168.0.9"],
   // Pin the workspace root (silences the lockfile-detection warning).
   turbopack: { root: import.meta.dirname },
   // The agent's behaviour lives in plain-text files the server reads at runtime

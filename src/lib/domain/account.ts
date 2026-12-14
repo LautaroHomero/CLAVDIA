@@ -1,7 +1,7 @@
 // Mi perfil, datos del consultorio y alta de un consultorio más para quien ya tiene cuenta.
 // La autorización vive acá: los endpoints solo traducen el resultado a HTTP.
 
-import { verifyPin } from "@/lib/auth/pin";
+import { PASSWORD_MAX, verifyPassword } from "@/lib/auth/password";
 import { clearFailures, lockedForSeconds, lockMessage, recordFailure } from "@/lib/auth/throttle";
 import {
   addMembership,
@@ -80,13 +80,13 @@ export async function getStaffProfile(actor: Actor): Promise<Result<{ profile: S
 }
 
 /**
- * Cada persona edita solo lo suyo. El email y el teléfono son los canales de recuperación del PIN:
- * cambiarlos pide el PIN actual (con el mismo bloqueo por intentos que el login), para que una
+ * Cada persona edita solo lo suyo. El email y el teléfono son los canales de recuperación de la contraseña:
+ * cambiarlos pide la contraseña actual (con el mismo bloqueo por intentos que el login), para que una
  * sesión abierta ajena no alcance para quedarse con la cuenta.
  */
 export async function updateOwnProfile(
   actor: Actor,
-  input: { name?: string; email?: string; phone?: string; specialty?: string; pin?: string },
+  input: { name?: string; email?: string; phone?: string; specialty?: string; password?: string },
 ): Promise<Result<{ contactChanged: boolean }>> {
   const org = staffOrg(actor);
   if (!org) return fail(403, "Solo para el equipo.");
@@ -105,15 +105,15 @@ export async function updateOwnProfile(
   const emailChanged = email !== user.email.trim().toLowerCase();
   const contactChanged = emailChanged || phone !== user.phone.trim();
   if (contactChanged) {
-    const key = `profile:pin:${actor.userId}`;
+    const key = `profile:password:${actor.userId}`;
     const locked = await lockedForSeconds([key]);
     if (locked > 0) return fail(429, lockMessage(locked));
-    const withPin = user.email ? await getUserByEmail(user.email) : undefined;
-    const pin = clean(input.pin, 4);
-    if (!pin) return fail(400, "Para cambiar el email o el teléfono, escribí tu PIN actual.");
-    if (!withPin || withPin.id !== user.id || !withPin.pinHash || !verifyPin(pin, withPin.pinHash, withPin.pinSalt)) {
+    const withPassword = user.email ? await getUserByEmail(user.email) : undefined;
+    const password = typeof input.password === "string" ? input.password.slice(0, PASSWORD_MAX + 1) : "";
+    if (!password) return fail(400, "Para cambiar el email o el teléfono, escribí tu contraseña actual.");
+    if (!withPassword || withPassword.id !== user.id || !(await verifyPassword(password, withPassword.passwordHash))) {
       await recordFailure({ key, max: 5 });
-      return fail(403, "El PIN no es correcto.");
+      return fail(403, "La contraseña no es correcta.");
     }
     await clearFailures(key);
   }

@@ -17,10 +17,10 @@ import {
   type LineKind,
   type PendingCollection,
 } from "@/lib/db/charges-repo";
-import { catalogItemForReason, getPriceItem, type PriceItem } from "@/lib/db/billing-repo";
+import { catalogItemForReason, getCatalogItem, type CatalogItem } from "@/lib/db/billing-repo";
 import { getAppointment, getProvider, patientInOrg } from "@/lib/db/repo";
 import { consumeStockFefo, getStockItem, restoreStockForCharge } from "@/lib/db/stock-repo";
-import { canEditPrices } from "@/lib/domain/billing";
+import { canEditCatalog } from "@/lib/domain/billing";
 import { todayIso } from "@/lib/domain/clock";
 import { moveAppointmentFlow } from "@/lib/domain/scheduling";
 import type { Actor, Appointment } from "@/lib/domain/types";
@@ -37,7 +37,7 @@ import type { Actor, Appointment } from "@/lib/domain/types";
  *
  * Quién puede qué:
  *  · cobrar: todo el staff (un médico, solo lo suyo);
- *  · anular un cobro: el admin y los roles habilitados en Precios (recepción por defecto).
+ *  · anular un cobro: el admin y los roles habilitados en Prácticas y productos (recepción por defecto).
  */
 
 export type Result<T> = ({ ok: true } & T) | { ok: false; error: string; status: number };
@@ -66,7 +66,7 @@ export interface LineInput {
  */
 export function buildLines(
   inputs: LineInput[],
-  catalog: Map<string, Pick<PriceItem, "id" | "name" | "kind" | "amount" | "active" | "providerId">>,
+  catalog: Map<string, Pick<CatalogItem, "id" | "name" | "kind" | "amount" | "active" | "providerId">>,
   providerId: string | null,
 ): { ok: true; lines: ChargeLine[] } | { ok: false; error: string } {
   if (!Array.isArray(inputs) || inputs.length === 0) return { ok: false, error: "Agregá al menos un renglón al cobro." };
@@ -171,9 +171,9 @@ export async function prepareCharge(actor: Actor, v: ChargeInput, source: Charge
   }
 
   const ids = [...new Set((v.lines ?? []).map((l) => l?.itemId).filter((x): x is string => Boolean(x)))];
-  const catalog = new Map<string, PriceItem>();
+  const catalog = new Map<string, CatalogItem>();
   for (const id of ids) {
-    const it = await getPriceItem(ctx.orgId, id);
+    const it = await getCatalogItem(ctx.orgId, id);
     if (it) catalog.set(id, it);
   }
   const built = buildLines(v.lines ?? [], catalog, providerId);
@@ -234,7 +234,7 @@ export async function commitCharge(
 ): Promise<Result<{ chargeId: string; total: number }>> {
   const stockNeeds = new Map<string, number>();
   for (const l of v.lines) {
-    const st = l.itemId ? (await getPriceItem(orgId, l.itemId))?.stockItemId : null;
+    const st = l.itemId ? (await getCatalogItem(orgId, l.itemId))?.stockItemId : null;
     if (st) stockNeeds.set(st, (stockNeeds.get(st) ?? 0) + l.quantity);
   }
   if (opts.strictStock) {
@@ -270,7 +270,7 @@ export async function commitCharge(
 export async function voidCharge(actor: Actor, chargeId: string, reason: string, source: ChargeSource = "manual"): Promise<Result<{ restoredUnits: number }>> {
   const ctx = staffCtx(actor, source);
   if (!ctx) return fail("Solo el equipo del consultorio puede anular cobros.", 403);
-  if (!(await canEditPrices(actor))) return fail("No tenés permiso para anular cobros. Pedile a un administrador.", 403);
+  if (!(await canEditCatalog(actor))) return fail("No tenés permiso para anular cobros. Pedile a un administrador.", 403);
   const why = cleanText(reason);
   if (!why) return fail("Indicá el motivo de la anulación.");
   const c = await getCharge(ctx.orgId, chargeId);
@@ -336,7 +336,7 @@ export async function appointmentBalance(
   const live = charges.filter((c) => c.status === "paid");
   const deposits = live.filter((c) => c.kind === "seña").reduce((n, c) => n + c.total, 0);
   const paid = live.filter((c) => c.kind === "cobro").reduce((n, c) => n + c.total, 0);
-  const item = (a.itemId ? await getPriceItem(ctx.orgId, a.itemId) : undefined) ?? (await catalogItemForReason(a.providerId, a.reason));
+  const item = (a.itemId ? await getCatalogItem(ctx.orgId, a.itemId) : undefined) ?? (await catalogItemForReason(a.providerId, a.reason));
   const expected = a.price || item?.amount || 0;
   const balance = Math.max(expected - deposits - paid, 0);
   const suggested =

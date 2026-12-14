@@ -785,7 +785,7 @@ function NewAppointment({
   // Prácticas del catálogo que atiende este profesional (fijan precio y duración del turno).
   useEffect(() => {
     let alive = true;
-    fetch("/api/prices", { cache: "no-store" })
+    fetch("/api/catalog", { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => alive && setCatalog(d.ok ? (d.items as CatalogItem[]) : []))
       .catch(() => alive && setCatalog([]));

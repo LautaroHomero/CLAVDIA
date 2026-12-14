@@ -9,8 +9,8 @@ config({ path: ".env" });
 config({ path: ".env.local", override: true });
 
 const url = process.env.DATABASE_URL_DIRECT ?? process.env.DATABASE_URL;
-if (!url || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
-  console.error("Faltan DATABASE_URL_DIRECT, SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY. Ver .env.example.");
+if (!url || !process.env.R2_ACCOUNT_ID || !process.env.R2_ACCESS_KEY_ID || !process.env.R2_SECRET_ACCESS_KEY) {
+  console.error("Faltan DATABASE_URL_DIRECT o las credenciales de R2 (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY). Ver .env.example.");
   process.exit(1);
 }
 const sql = postgres(url, { prepare: false, max: 1, ssl: "require" });

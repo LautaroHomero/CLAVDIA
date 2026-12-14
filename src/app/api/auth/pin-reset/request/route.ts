@@ -9,11 +9,12 @@ import {
   patientOrgs,
 } from "@/lib/db/repo";
 import { hashPin as hashCode } from "@/lib/auth/pin";
+import { ensureLoginForDni } from "@/lib/domain/patients";
 import { clientIp, lockedForSeconds, recordFailure } from "@/lib/auth/throttle";
 import { getNotifier, toE164, whatsappCredentialsSet, type NotifyChannel } from "@/lib/notify";
 
 /**
- * Step 1 of patient PIN recovery: send a one-time code to the email (or, if
+ * Step 1 of password recovery: send a one-time code to the email (or, if
  * asked and available, the phone) already on the patient's ficha.
  *
  * The response is deliberately identical whether or not the account exists, so
@@ -22,7 +23,7 @@ import { getNotifier, toE164, whatsappCredentialsSet, type NotifyChannel } from 
 const GENERIC = {
   ok: true as const,
   message:
-    "Si los datos corresponden a una cuenta, te enviamos un código para restablecer el PIN. Vence en 10 minutos.",
+    "Si los datos corresponden a una cuenta, te enviamos un código para restablecer la contraseña. Vence en 10 minutos.",
 };
 const CODE_TTL_MIN = 10;
 const RESEND_COOLDOWN_MS = 60_000;
@@ -58,7 +59,9 @@ export async function POST(req: Request) {
   // dev (the LogNotifier transport) to see why a code wasn't sent.
   const trace = (why: string) => console.info(`[pin-reset] sin envío: ${why}`);
 
-  const user = await findLogin({ email: email?.trim(), dni: dni?.trim() });
+  let user = await findLogin({ email: email?.trim(), dni: dni?.trim() });
+  // Ficha sin cuenta (típico: paciente importado): se le crea al pedir el código con su DNI.
+  if (!user && dni?.trim() && !email?.trim()) user = await ensureLoginForDni(dni.trim());
   if (!user) {
     trace("ninguna cuenta para ese email/DNI");
     return Response.json(GENERIC);
@@ -85,13 +88,17 @@ export async function POST(req: Request) {
       if (waFrom) break;
     }
   }
+  // Cuentas que comparten email con la familia nacen sin email propio: el código sale al de la ficha.
+  const emailTo = user.email?.trim() || patient?.email?.trim() || "";
   const useChannel: NotifyChannel =
     waFrom
       ? "whatsapp"
       : channel === "sms" && phone
         ? "sms"
-        : "email";
-  const to = useChannel === "email" ? user.email : phone;
+        : !emailTo && phone
+          ? "sms" // sin email en la ficha: por teléfono
+          : "email";
+  const to = useChannel === "email" ? emailTo : phone;
   if (!to) {
     trace("el paciente no tiene email ni teléfono en la ficha");
     return Response.json(GENERIC);
@@ -112,9 +119,9 @@ export async function POST(req: Request) {
     channel: useChannel,
     to,
     from: waFrom,
-    subject: "Código para restablecer tu PIN",
+    subject: "Código para restablecer tu contraseña",
     body:
-      `Tu código para restablecer el PIN es ${code}. ` +
+      `Tu código para restablecer la contraseña es ${code}. ` +
       `Vence en ${CODE_TTL_MIN} minutos. Si no lo pediste, ignorá este mensaje.`,
   });
 

@@ -1,5 +1,5 @@
 import { actorFromRequest } from "@/lib/auth/actor";
-import { getPriceItem } from "@/lib/db/billing-repo";
+import { getCatalogItem } from "@/lib/db/billing-repo";
 import { listOpenSlots, listProviders, providerBookingOverrides } from "@/lib/db/repo";
 import { PATIENT_BOOKING_OFF_MESSAGE, effectivePatientBooking, patientCanBook } from "@/lib/domain/booking-policy";
 
@@ -30,7 +30,7 @@ export async function GET(req: Request) {
   }
   // Con una práctica elegida, solo los horarios donde entra completa (slots libres seguidos).
   const itemId = url.searchParams.get("itemId");
-  const item = itemId ? await getPriceItem(orgId, itemId) : undefined;
+  const item = itemId ? await getCatalogItem(orgId, itemId) : undefined;
   if (itemId && !item) return Response.json({ error: "Práctica no encontrada." }, { status: 404 });
   if (isPatient && item && !item.patientBookable) {
     return Response.json({ count: 0, slots: [], message: `"${item.name}" la agenda recepción.` });
