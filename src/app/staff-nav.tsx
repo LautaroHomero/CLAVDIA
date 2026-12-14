@@ -20,7 +20,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Actor, OrgRef } from "@/lib/domain/types";
 import { BIG, Field, useDismiss } from "./page-ui";
-import { send } from "./precios-view";
+import { send } from "./catalog-view";
 import { BTN, BTN_DARK } from "./system-shared";
 import { initials, SECTION_TITLE, ThemeToggle, Wordmark } from "./ui";
 
@@ -34,7 +34,7 @@ export type Section =
   | "pacientes"
   | "consulta"
   | "caja"
-  | "precios"
+  | "catalogo"
   | "stock"
   | "consultorio"
   | "equipo"
@@ -56,7 +56,7 @@ const E: Record<string, Entry> = {
   pacientes: { id: "pacientes", label: "Pacientes", hint: "Fichas", icon: UsersIcon },
   consulta: { id: "consulta", label: "Consulta", hint: "Historia clínica", icon: FileTextIcon },
   caja: { id: "caja", label: "Caja", hint: "Cobros del día", icon: MoneyIcon },
-  precios: { id: "precios", label: "Precios", hint: "Consultas, prácticas y productos", icon: TagIcon },
+  catalogo: { id: "catalogo", label: "Prácticas y productos", hint: "Consultas, prácticas y productos", icon: TagIcon },
   stock: { id: "stock", label: "Stock", hint: "Insumos y vencimientos", icon: CubeIcon },
   consultorio: { id: "consultorio", label: "Datos y turnos online", hint: "Horarios, WhatsApp, Mercado Pago", icon: FirstAidKitIcon },
   equipo: { id: "equipo", label: "Equipo", hint: "Personas y permisos", icon: UserIcon },
@@ -67,7 +67,7 @@ export function navFor(actor: Actor, aiEnabled: boolean) {
   const isMedico = actor.role === "medico";
   const isAdmin = Boolean(actor.activeOrg?.canAdmin);
   const day = [E.hoy, ...(aiEnabled ? [E.chat] : []), E.agenda, E.pacientes, ...(isMedico ? [E.consulta] : [])];
-  const manage = [E.caja, E.precios, ...(isAdmin ? [E.stock] : [])];
+  const manage = [E.caja, E.catalogo, ...(isAdmin ? [E.stock] : [])];
   const office = [E.consultorio, ...(isAdmin ? [E.equipo, E.importar] : [])];
   // Celular: cuatro accesos y «Más» con el resto.
   const bar = [E.hoy, E.agenda, E.pacientes, isMedico ? E.consulta : aiEnabled ? E.chat : E.caja];

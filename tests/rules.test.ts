@@ -16,7 +16,7 @@ mock.module("@/lib/db/repo", {
     "setAppointmentPrice",
   ]),
 });
-mock.module("@/lib/db/billing-repo", { namedExports: stubs(["getPriceItem"]) });
+mock.module("@/lib/db/billing-repo", { namedExports: stubs(["getCatalogItem"]) });
 mock.module("@/lib/notify/push", { namedExports: stubs(["sendPushToPatient"]) });
 mock.module("@/lib/domain/waitlist", { namedExports: stubs(["offerFreedSlot"]) });
 mock.module("@/lib/domain/appointment-notifications", {

@@ -2,7 +2,7 @@ import { PATIENT_BOOKING_OFF_MESSAGE, patientCanBook, resolveBookingItem } from 
 import { prescriptionAlerts } from "@/lib/domain/rx-safety";
 import { z } from "zod";
 import {
-  addProviderPrice,
+  addProviderCatalogItem,
   bookSlot,
   getSlot,
   buildDayReport,
@@ -29,7 +29,7 @@ import {
   listOpenSlots,
   listOrganizations,
   listPatientNotices,
-  listProviderPrices,
+  listProviderCatalog,
   listProviders,
   nextScheduledAppointment,
   patientInOrg,
@@ -761,11 +761,11 @@ async function refundInvoiceStep(
 // Pricing & daily reports
 // ---------------------------------------------------------------------------
 
-async function listPricesStep({ provider }: { provider?: string }, ctx: ToolCtx) {
+async function listCatalogStep({ provider }: { provider?: string }, ctx: ToolCtx) {
   "use step";
   const pid = await resolveProviderId(ctx, provider);
   if (typeof pid !== "string") return { ok: false, error: pid.error };
-  const [p, prices] = await Promise.all([getProvider(pid), listProviderPrices(pid)]);
+  const [p, prices] = await Promise.all([getProvider(pid), listProviderCatalog(pid)]);
   return {
     ok: true,
     providerId: pid,
@@ -943,7 +943,7 @@ async function setConsultationFeeStep({ provider, amount }: { provider?: string;
   return { ok: true, professional: p!.name, consultaEstandar: Math.round(amount) };
 }
 
-async function addPriceItemStep(
+async function addCatalogItemStep(
   { provider, label, amount }: { provider?: string; label: string; amount: number },
   ctx: ToolCtx,
 ) {
@@ -953,7 +953,7 @@ async function addPriceItemStep(
   if (!label?.trim()) return { ok: false, error: "Falta el nombre de la práctica." };
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: "Importe inválido." };
   const p = await getProvider(pid);
-  const item = await addProviderPrice(p!.organizationId, pid, label, amount);
+  const item = await addProviderCatalogItem(p!.organizationId, pid, label, amount);
   return { ok: true, professional: p!.name, added: item };
 }
 
@@ -1392,7 +1392,7 @@ export const secretaryTools = {
       slotId: z.string(),
       reason: z.string(),
       organization: z.string().optional(),
-      itemId: z.string().optional().describe("Id de la práctica del catálogo (listPrices), si el paciente eligió una."),
+      itemId: z.string().optional().describe("Id de la práctica del catálogo (listCatalog), si el paciente eligió una."),
     }),
     execute: scheduleAppointmentStep,
   },
@@ -1436,11 +1436,11 @@ export const secretaryTools = {
     execute: refundInvoiceStep,
   },
 
-  listPrices: {
+  listCatalog: {
     description:
-      "Precios de un profesional de ESTE consultorio: consulta estándar + prácticas. El profesional ve el suyo; recepción indica de quién.",
+      "Catálogo de un profesional de ESTE consultorio: consulta estándar + prácticas, cada una con su precio. El profesional ve el suyo; recepción indica de quién.",
     inputSchema: z.object({ provider: z.string().optional() }),
-    execute: listPricesStep,
+    execute: listCatalogStep,
   },
 
   checkStock: {
@@ -1508,11 +1508,11 @@ export const secretaryTools = {
     execute: setConsultationFeeStep,
   },
 
-  addPriceItem: {
+  addCatalogItem: {
     description:
       "Agrega una práctica con su precio a un profesional de ESTE consultorio (ej. 'Crioterapia' $30000). Sin aprobación.",
     inputSchema: z.object({ provider: z.string().optional(), label: z.string(), amount: z.number() }),
-    execute: addPriceItemStep,
+    execute: addCatalogItemStep,
   },
 
   markAttended: {
@@ -1706,11 +1706,11 @@ export const TOOLS_BY_ROLE: Record<Role, (keyof typeof secretaryTools)[]> = {
     "createPrescriptionRenewal",
     "sendPatientMessage",
     "refundInvoice",
-    "listPrices",
+    "listCatalog",
     "getProviderSchedule",
     "setProviderSchedule",
     "setConsultationFee",
-    "addPriceItem",
+    "addCatalogItem",
     "getDailyReport",
     "checkStock",
     "addStock",
@@ -1731,11 +1731,11 @@ export const TOOLS_BY_ROLE: Record<Role, (keyof typeof secretaryTools)[]> = {
     "createPrescriptionRenewal",
     "sendPatientMessage",
     "refundInvoice",
-    "listPrices",
+    "listCatalog",
     "getProviderSchedule",
     "setProviderSchedule",
     "setConsultationFee",
-    "addPriceItem",
+    "addCatalogItem",
     "getDailyReport",
     "checkStock",
     "addStock",

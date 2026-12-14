@@ -1,6 +1,6 @@
 import { paymentSettings, updateDepositPolicy } from "@/lib/domain/payments";
 import type { DepositPolicy } from "@/lib/db/payments-repo";
-import { actorOr401, bodyOf, respond } from "../../prices/_http";
+import { actorOr401, bodyOf, respond } from "../../catalog/_http";
 
 /** Estado de Mercado Pago del consultorio y su política de seña online. */
 export async function GET(req: Request) {

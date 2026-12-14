@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { Actor, ProviderSettings } from "@/lib/domain/types";
 import { ChangeRequestsCard, type ChangeReq } from "./change-requests";
 import { BIG, Field, Page, Row, Section, Segmented } from "./page-ui";
-import { send } from "./precios-view";
+import { send } from "./catalog-view";
 import { ProviderScheduleCard } from "./schedule-editor";
 import { MfaRow } from "./mfa-setup";
 import { PasswordField, passwordIssue } from "./password-field";

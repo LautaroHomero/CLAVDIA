@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-// Piezas de las pantallas de gestión (Mi perfil, Consultorio, Caja, Precios, Equipo).
+// Piezas de las pantallas de gestión (Mi perfil, Consultorio, Caja, Prácticas y productos, Equipo).
 
 /** Botón de encabezado de página: más alto que los de fila. */
 export const BIG = "h-9! px-4! text-[13px]!";

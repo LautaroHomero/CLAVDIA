@@ -6,7 +6,7 @@ import type { Actor } from "@/lib/domain/types";
 import { ChangeRequestsCard, type ChangeReq } from "./change-requests";
 import { CobrosOnlinePanel } from "./cobros-online-panel";
 import { BIG, Field, Page, Row, Section, Switch, Tabs } from "./page-ui";
-import { send } from "./precios-view";
+import { send } from "./catalog-view";
 import { ProviderScheduleCard } from "./schedule-editor";
 import { BTN, BTN_DARK, DurationStatsCard } from "./system-shared";
 import { initials } from "./ui";
@@ -34,14 +34,14 @@ export function ConsultorioView({
   changeRequests,
   flash,
   onDone,
-  onOpenPrecios,
+  onOpenCatalog,
 }: {
   actor: Actor;
   providers: { id: string; name: string; specialty: string; active: boolean }[];
   changeRequests: ChangeReq[];
   flash: string | null;
   onDone: (msg: string) => void;
-  onOpenPrecios: () => void;
+  onOpenCatalog: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("datos");
 
@@ -58,7 +58,7 @@ export function ConsultorioView({
       <div>
         {tab === "datos" && <DatosTab onDone={onDone} />}
         {tab === "horarios" && <HorariosTab actor={actor} providers={providers} onDone={onDone} />}
-        {tab === "online" && <OnlineTab onDone={onDone} onOpenPrecios={onOpenPrecios} />}
+        {tab === "online" && <OnlineTab onDone={onDone} onOpenCatalog={onOpenCatalog} />}
         {tab === "cobros" && <CobrosOnlinePanel onDone={onDone} />}
       </div>
     </Page>
@@ -168,14 +168,14 @@ function HorariosTab({
   );
 }
 
-function OnlineTab({ onDone, onOpenPrecios }: { onDone: (msg: string) => void; onOpenPrecios: () => void }) {
+function OnlineTab({ onDone, onOpenCatalog }: { onDone: (msg: string) => void; onOpenCatalog: () => void }) {
   return (
     <>
       <BookingSection onDone={onDone} />
       <WhatsAppSection onDone={onDone} />
-      <Section title="Qué pueden reservar" description="La duración y el precio de cada práctica se editan en Precios.">
-        <button type="button" className={`${BTN} ${BIG} self-start`} onClick={onOpenPrecios}>
-          Ir a Precios →
+      <Section title="Qué pueden reservar" description="La duración y el precio de cada práctica se editan en Prácticas y productos.">
+        <button type="button" className={`${BTN} ${BIG} self-start`} onClick={onOpenCatalog}>
+          Ir a Prácticas y productos →
         </button>
       </Section>
     </>

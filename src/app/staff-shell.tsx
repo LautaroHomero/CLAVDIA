@@ -7,7 +7,7 @@ import { SystemView } from "./system-view";
 import { ConsultaView } from "./consulta/consulta-view";
 import { CajaView } from "./caja-view";
 import { StockView } from "./stock-view";
-import { PreciosView } from "./precios-view";
+import { CatalogView } from "./catalog-view";
 import { HoyView } from "./hoy-view";
 import { BottomBar, MoreView, Sidebar, type Section } from "./staff-nav";
 import { Composer } from "./assistant/composer";
@@ -20,7 +20,7 @@ import { BTN_GHOST, firstName, greeting, Thinking } from "./ui";
 // Staff (médico/a y recepción): menú lateral (en el celular, barra inferior y «Más») y una sola
 // barra para hablarle a Klavdia, fija abajo en Hoy.
 
-const SECTIONS: Section[] = ["hoy", "chat", "agenda", "pacientes", "consulta", "caja", "precios", "stock", "consultorio", "equipo", "importar", "perfil", "mas"];
+const SECTIONS: Section[] = ["hoy", "chat", "agenda", "pacientes", "consulta", "caja", "catalogo", "stock", "consultorio", "equipo", "importar", "perfil", "mas"];
 const SECTION_KEY = "clavdia_section";
 /** Stock, Equipo e Importar datos son solo para administradores del consultorio. */
 const ADMIN_ONLY: Section[] = ["stock", "equipo", "importar"];
@@ -28,7 +28,7 @@ const SECTION_NAME: Partial<Record<Section, string>> = {
   agenda: "Agenda",
   pacientes: "Pacientes",
   caja: "Caja",
-  precios: "Precios",
+  catalogo: "Prácticas y productos",
   stock: "Stock",
   consultorio: "Consultorio",
   equipo: "Equipo",
@@ -158,7 +158,7 @@ export function StaffShell({
               actor={actor}
               section={section}
               patientId={fichaId}
-              onOpenPrecios={() => go("precios")}
+              onOpenCatalog={() => go("catalogo")}
               onImport={() => go("importar")}
               onGoPatients={() => go("pacientes")}
               onLogout={onLogout}
@@ -170,7 +170,7 @@ export function StaffShell({
             />
           )}
           {section === "caja" && <CajaView actor={actor} />}
-          {section === "precios" && <PreciosView actor={actor} />}
+          {section === "catalogo" && <CatalogView actor={actor} />}
           {section === "stock" && isAdmin && <StockView actor={actor} />}
           {section === "mas" && <MoreView actor={actor} aiEnabled={aiEnabled} city={city} go={go} />}
         </main>

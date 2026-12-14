@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { BTN, BTN_DARK, PatientPicker, type PatientHit } from "./system-shared";
-import { ars, KIND_LABEL, parseArs, send, type PriceRow, type PricesResp } from "./precios-view";
+import { ars, KIND_LABEL, parseArs, send, type CatalogRow, type CatalogResp } from "./catalog-view";
 
 // Formulario de cobro: uno solo para cobrar un turno (con o sin seña previa), registrar una seña
 // y cobrar algo sin turno (una práctica en el momento, una crema). Quien cobra define el importe
@@ -61,7 +61,7 @@ export function ChargeDialog({
   onClose: () => void;
   onDone: (msg: string) => void;
 }) {
-  const [prices, setPrices] = useState<PricesResp | null>(null);
+  const [prices, setPrices] = useState<CatalogResp | null>(null);
   const [balance, setBalance] = useState<Balance | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [method, setMethod] = useState<Method | null>(null);
@@ -91,7 +91,7 @@ export function ChargeDialog({
     let alive = true;
     (async () => {
       const [p, b] = await Promise.all([
-        fetch("/api/prices", { cache: "no-store" }).then((r) => r.json() as Promise<PricesResp>),
+        fetch("/api/catalog", { cache: "no-store" }).then((r) => r.json() as Promise<CatalogResp>),
         appointmentId
           ? fetch(`/api/appointments/${appointmentId}/balance`, { cache: "no-store" }).then((r) => r.json() as Promise<Balance>)
           : Promise.resolve(null),
@@ -332,7 +332,7 @@ function LineRow({
   onRemove,
 }: {
   line: Line;
-  items: PriceRow[];
+  items: CatalogRow[];
   canRemove: boolean;
   error: string;
   onPick: (value: string) => void;

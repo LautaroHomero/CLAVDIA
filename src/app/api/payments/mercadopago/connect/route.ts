@@ -1,5 +1,5 @@
 import { connectUrl } from "@/lib/domain/payments";
-import { actorOr401 } from "../../../prices/_http";
+import { actorOr401 } from "../../../catalog/_http";
 
 /** Solo admin: lleva a Mercado Pago para autorizar a Klavdia a cobrar con la cuenta del consultorio. */
 export async function GET(req: Request) {

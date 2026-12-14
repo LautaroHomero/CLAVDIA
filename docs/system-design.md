@@ -21,7 +21,7 @@ Además, una vista **Sistema sin IA** que hace las mismas mutaciones a mano.
 - Tres roles con vistas y permisos distintos: profesional, secretaría, paciente.
 - Human-in-the-loop durable (panel de la app) para acciones sensibles.
 - Consulta con dictado: transcripción → nota clínica propuesta → el profesional firma.
-- Caja, precios, ventas y finanzas por consultorio.
+- Caja, prácticas y productos, ventas y finanzas por consultorio.
 - Stock de insumos por lote con vencimiento (FEFO).
 - Avisos al paciente: push (PWA), email, SMS/WhatsApp.
 
@@ -173,8 +173,8 @@ erDiagram
   appointments ||--o| consultations : origina
   appointments ||--o{ invoices : factura
   organizations ||--o{ pending_requests : aprobaciones
-  organizations ||--o{ price_list_items : precios
-  price_list_items ||--o{ price_history : historial
+  organizations ||--o{ catalog_items : catálogo
+  catalog_items ||--o{ price_history : historial
   organizations ||--o{ sales : ventas
   organizations ||--o{ stock_items : insumos
   stock_items ||--o{ stock_lots : lotes
@@ -294,11 +294,11 @@ hasta que un consultorio lo pida; agregarlo después es un valor más del mismo 
 | --- | --- |
 | `organizations.patient_booking` | `'off' \| 'open'`, default `'open'` desde `0034` (cualquier paciente puede reservar en un consultorio nuevo; cerrarlo es la excepción). Antes de `0034` nacía en `'off'`. |
 | `provider_settings.patient_booking` | Override opcional por profesional (`NULL` = hereda). Solo puede **restringir**: con la clínica en `off` ningún override abre nada. |
-| `price_list_items` como catálogo de prácticas | Se reutiliza (`kind` = `consulta` \| `tratamiento`) en vez de crear `services`. Se agrega `duration_minutes` y `patient_bookable BOOLEAN` (hay prácticas que solo agenda la secretaría). |
-| `appointments.item_id` | FK a `price_list_items`; `reason` queda como nota libre. El precio deja de deducirse del texto (`priceForReason`) cuando hay `item_id`. |
+| `catalog_items` como catálogo de prácticas | Se reutiliza (`kind` = `consulta` \| `tratamiento`) en vez de crear `services`. Se agrega `duration_minutes` y `patient_bookable BOOLEAN` (hay prácticas que solo agenda la secretaría). |
+| `appointments.item_id` | FK a `catalog_items`; `reason` queda como nota libre. El precio deja de deducirse del texto (`priceForReason`) cuando hay `item_id`. |
 | Slots | Siguen siendo grilla por profesional. Una práctica de N minutos necesita slots contiguos libres; `bookSlot` debe tomarlos en **una sola transacción**. |
 
-Migración `0011_patient_booking.sql` (implementada): solo la política. Las clínicas existentes quedan en `open` (conservan lo que ya hacían) y las nuevas nacen en `off`; los profesionales con `who_can_change = 'staff_only'` pasan a override `off`. El catálogo de prácticas va en `0012_service_catalog.sql` (implementada): `price_list_items.duration_minutes` (NULL = un slot), `price_list_items.patient_bookable` (default `true`) y `appointments.item_id` (NULL = motivo libre / histórico). Una práctica más larga que un slot toma slots contiguos en una sola transacción (`bookSlot`), `cancelAppointmentById` los libera todos, y si una reprogramación falla el turno original se restaura. Sin `itemId` la práctica se deduce del motivo (mismo criterio que el precio), así que `patient_bookable = false` no se esquiva escribiendo el nombre. Búsqueda: `GET /api/search/availability` (solo rol paciente).
+Migración `0011_patient_booking.sql` (implementada): solo la política. Las clínicas existentes quedan en `open` (conservan lo que ya hacían) y las nuevas nacen en `off`; los profesionales con `who_can_change = 'staff_only'` pasan a override `off`. El catálogo de prácticas va en `0012_service_catalog.sql` (implementada): `catalog_items.duration_minutes` (NULL = un slot), `catalog_items.patient_bookable` (default `true`) y `appointments.item_id` (NULL = motivo libre / histórico). Una práctica más larga que un slot toma slots contiguos en una sola transacción (`bookSlot`), `cancelAppointmentById` los libera todos, y si una reprogramación falla el turno original se restaura. Sin `itemId` la práctica se deduce del motivo (mismo criterio que el precio), así que `patient_bookable = false` no se esquiva escribiendo el nombre. Búsqueda: `GET /api/search/availability` (solo rol paciente).
 
 Implementación: `src/lib/domain/booking-policy.ts`, `PATCH /api/organizations/booking` (solo `canAdmin`) y panel en la vista Sistema.
 

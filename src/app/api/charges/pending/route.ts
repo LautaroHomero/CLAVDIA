@@ -1,5 +1,5 @@
 import { pendingCollections } from "@/lib/domain/charges";
-import { actorOr401, respond } from "../../prices/_http";
+import { actorOr401, respond } from "../../catalog/_http";
 
 /** Turnos atendidos sin cobrar: `?from=&to=` (por defecto, últimos 30 días). */
 export async function GET(req: Request) {
