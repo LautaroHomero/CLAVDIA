@@ -14,6 +14,9 @@ import {
 import { getNotifier } from "@/lib/notify";
 import type { Actor } from "@/lib/domain/types";
 
+const coverageBase = (coverage: string, plan: string) =>
+  plan && coverage.endsWith(plan) ? coverage.slice(0, -plan.length).trim() : coverage;
+
 type Access = { ok: true } | { ok: false; status: number; error: string };
 
 async function checkAccess(actor: Actor, patientId: string): Promise<Access> {
@@ -40,6 +43,10 @@ async function ficha(patientId: string) {
     phone: patient.phone,
     email: patient.email,
     coverage: patient.coverage,
+    /** La cobertura sin el plan, para editarla por separado ("OSDE" + plan "310"). */
+    insurer: coverageBase(patient.coverage, patient.insurancePlan ?? ""),
+    insurancePlan: patient.insurancePlan ?? "",
+    insuranceMember: patient.insuranceMember ?? "",
     allergies: patient.allergies,
     activeConditions: patient.activeConditions,
     notes: patient.notes ?? "",
@@ -71,7 +78,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
   const body = (await req.json()) as PatientPatch;
   const patch: PatientPatch = {};
-  for (const k of ["fullName", "dni", "dateOfBirth", "phone", "email", "coverage"] as const) {
+  for (const k of ["fullName", "dni", "dateOfBirth", "phone", "email", "coverage", "insurancePlan", "insuranceMember"] as const) {
     if (typeof body[k] === "string") patch[k] = body[k];
   }
   if (typeof body.notes === "string" || body.notes === null) patch.notes = body.notes;

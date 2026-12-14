@@ -109,6 +109,13 @@ export interface SearchProvider {
   providerId: string;
   name: string;
   specialty: string;
+  /** ¿Atiende la obra social del paciente? Lo calcula el servidor; null o ausente = nada que decir. */
+  coverage?:
+    | { status: "accepted"; coverage: string; copay: number | null }
+    | { status: "not_accepted"; coverage: string }
+    | { status: "other_provider"; insurerName: string }
+    | { status: "particular" | "unknown" }
+    | null;
   items: { itemId: string; name: string; amount: number; durationMinutes: number | null }[];
   slots: SearchSlot[];
 }

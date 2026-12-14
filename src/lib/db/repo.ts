@@ -26,7 +26,9 @@ import type {
   User,
 } from "@/lib/domain/types";
 import { todayIso, STALE_APPOINTMENT_MINUTES, demoHalfHourFloor, realNowIso, shiftIso } from "@/lib/domain/clock";
+import { coverageLabel, matchInsurer } from "@/lib/domain/insurance-match";
 import { catalogPriceForReason, upsertProviderCatalogPrice } from "./billing-repo";
+import { listInsurers } from "./insurance-repo";
 import { getSql } from "./connection";
 import {
   DEFAULT_BREAK_MINUTES,
@@ -74,6 +76,9 @@ const toPatient = (r: Row, meds: Medication[]): Patient => ({
   phone: r.phone as string,
   email: r.email as string,
   coverage: r.coverage as string,
+  insurerId: (r.insurer_id as string | null) ?? null,
+  insurancePlan: (r.insurance_plan as string) ?? "",
+  insuranceMember: (r.insurance_member as string) ?? "",
   allergies: JSON.parse(decryptField(r.allergies as string) || "[]"),
   activeConditions: JSON.parse(decryptField(r.active_conditions as string) || "[]"),
   medications: meds,
@@ -1168,17 +1173,34 @@ export interface NewPatientInput {
   dni: string;
   dateOfBirth: string;
   coverage: string;
+  insurancePlan?: string;
+  insuranceMember?: string;
   phone?: string;
   email?: string;
   notes?: string;
 }
 
+/**
+ * Cobertura escrita → obra social del catálogo + plan + texto a mostrar ("osde 310" → OSDE, "310",
+ * "OSDE 310"). Si no se reconoce, queda el texto tal cual y sin obra social.
+ */
+async function resolveInsurance(coverage: string, plan?: string) {
+  const text = coverage.trim();
+  const m = matchInsurer(text, await listInsurers());
+  if (!m) return { coverage: coverageLabel(text, plan ?? ""), insurerId: null, plan: plan?.trim() ?? "" };
+  const finalPlan = plan?.trim() || m.plan;
+  return { coverage: coverageLabel(m.insurer.name, finalPlan), insurerId: m.insurer.id, plan: finalPlan };
+}
+
 export async function createPatient(input: NewPatientInput): Promise<Patient> {
   const id = uid("pat");
+  const ins = await resolveInsurance(input.coverage, input.insurancePlan);
   await getSql()`
-    INSERT INTO patients (id, full_name, dni, date_of_birth, phone, email, coverage, allergies, active_conditions, notes)
+    INSERT INTO patients (id, full_name, dni, date_of_birth, phone, email, coverage, insurer_id, insurance_plan, insurance_member,
+                          allergies, active_conditions, notes)
     VALUES (${id}, ${input.fullName.trim()}, ${input.dni.trim()}, ${input.dateOfBirth.trim()},
-            ${input.phone?.trim() ?? ""}, ${input.email?.trim() ?? ""}, ${input.coverage.trim()}, ${encryptField("[]")}, ${encryptField("[]")}, ${encryptField(input.notes?.trim() ?? null)})`;
+            ${input.phone?.trim() ?? ""}, ${input.email?.trim() ?? ""}, ${ins.coverage}, ${ins.insurerId}, ${ins.plan},
+            ${input.insuranceMember?.trim() ?? ""}, ${encryptField("[]")}, ${encryptField("[]")}, ${encryptField(input.notes?.trim() ?? null)})`;
   return (await getPatient(id))!;
 }
 
@@ -1189,6 +1211,8 @@ export interface PatientPatch {
   phone?: string;
   email?: string;
   coverage?: string;
+  insurancePlan?: string;
+  insuranceMember?: string;
   notes?: string | null;
   allergies?: string[];
   activeConditions?: string[];
@@ -1204,12 +1228,25 @@ export async function updatePatient(id: string, patch: PatientPatch): Promise<Pa
     dateOfBirth: "date_of_birth",
     phone: "phone",
     email: "email",
-    coverage: "coverage",
   };
   for (const [key, col] of Object.entries(cols)) {
     const v = (patch as Record<string, unknown>)[key];
     if (typeof v === "string") set[col] = v.trim();
   }
+  // Cobertura o plan: se vuelve a reconocer la obra social y se arma el texto a mostrar.
+  if (typeof patch.coverage === "string" || typeof patch.insurancePlan === "string") {
+    const current = typeof patch.coverage === "string" ? undefined : await getPatient(id);
+    const text = typeof patch.coverage === "string" ? patch.coverage : (current?.coverage ?? "");
+    // Si cambia el plan pero no la cobertura, el texto viejo ya trae el plan viejo: se reconoce sin él.
+    const base = current?.insurancePlan && text.endsWith(current.insurancePlan)
+      ? text.slice(0, -current.insurancePlan.length)
+      : text;
+    const ins = await resolveInsurance(base, patch.insurancePlan);
+    set.coverage = ins.coverage;
+    set.insurer_id = ins.insurerId;
+    set.insurance_plan = ins.plan;
+  }
+  if (typeof patch.insuranceMember === "string") set.insurance_member = patch.insuranceMember.trim().slice(0, 40);
   if (patch.notes !== undefined) set.notes = patch.notes === null ? null : encryptField(patch.notes.trim() || null);
   if (patch.allergies !== undefined) {
     set.allergies = encryptField(JSON.stringify(patch.allergies.map((s) => s.trim()).filter(Boolean)));

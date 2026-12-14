@@ -56,7 +56,7 @@ const E: Record<string, Entry> = {
   caja: { id: "caja", label: "Caja", hint: "Cobros del día", icon: MoneyIcon },
   precios: { id: "precios", label: "Precios", hint: "Consultas, prácticas y productos", icon: TagIcon },
   stock: { id: "stock", label: "Stock", hint: "Insumos y vencimientos", icon: CubeIcon },
-  consultorio: { id: "consultorio", label: "Datos y turnos online", hint: "Horarios, WhatsApp, Mercado Pago", icon: FirstAidKitIcon },
+  consultorio: { id: "consultorio", label: "Datos y turnos online", hint: "Horarios, obras sociales, Mercado Pago", icon: FirstAidKitIcon },
   equipo: { id: "equipo", label: "Equipo", hint: "Personas y permisos", icon: UserIcon },
 };
 

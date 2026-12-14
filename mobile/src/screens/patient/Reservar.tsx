@@ -109,6 +109,7 @@ export function Reservar({ onClose, onBooked }: { onClose: () => void; onBooked:
               {item.amount > 0 ? ` · ${money(item.amount)}` : ""}
             </T>
           )}
+          <CoverageLine c={pick.provider.coverage} />
         </Card>
         {!!book.error && <ErrorText>{book.error}</ErrorText>}
         <Button title="Confirmar turno" onPress={() => void book.run()} loading={book.busy} />
@@ -237,4 +238,20 @@ function ProviderCard({
       )}
     </Card>
   );
+}
+
+/** Si el profesional atiende la obra social del paciente (o si el turno sería particular). */
+function CoverageLine({ c }: { c: SearchProvider["coverage"] }) {
+  if (!c) return null;
+  if (c.status === "accepted") {
+    return (
+      <T v="small" muted>
+        Con tu {c.coverage}
+        {c.copay ? ` · copago ${money(c.copay)}` : ""}
+      </T>
+    );
+  }
+  if (c.status === "not_accepted") return <T v="small">Este consultorio no atiende {c.coverage}: el turno es particular.</T>;
+  if (c.status === "other_provider") return <T v="small">Con este profesional no se atiende {c.insurerName}: el turno es particular.</T>;
+  return null;
 }

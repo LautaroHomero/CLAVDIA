@@ -1,7 +1,10 @@
 import { actorFromRequest } from "@/lib/auth/actor";
 import { listBookableItems } from "@/lib/db/billing-repo";
+import { acceptedFor } from "@/lib/domain/insurance";
+import { checkCoverage, type CoverageCheck } from "@/lib/domain/insurance-match";
 import {
   getAppointmentsForPatient,
+  getPatient,
   getOrganization,
   listOpenSlotsByProvider,
   listOrganizations,
@@ -46,6 +49,14 @@ export async function GET(req: Request) {
   if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return Response.json({ error: "Fecha inválida (YYYY-MM-DD)." }, { status: 400 });
   }
+
+  // La cobertura del paciente, para decirle en cada consultorio y profesional si la atienden.
+  const me = actor.patientId ? await getPatient(actor.patientId) : undefined;
+  const coverageAt = async (orgId: string) => {
+    const accepted = me ? await acceptedFor(orgId) : [];
+    return (providerId: string | null): CoverageCheck | null =>
+      me ? checkCoverage(accepted, providerId, { insurerId: me.insurerId ?? null, coverage: me.coverage }) : null;
+  };
 
   if (q.get("mine") === "1") {
     const orgIds = actor.orgs.map((o) => o.id);
@@ -92,6 +103,7 @@ export async function GET(req: Request) {
           city: o.city,
           specialties,
           mine: mineIds.has(o.id),
+          coverage: (await coverageAt(o.id))(null),
         };
       }),
     );
@@ -110,9 +122,10 @@ export async function GET(req: Request) {
       );
       if (providers.length === 0) return null;
       const ids = providers.map((p) => p.id);
-      const [overrides, allItems] = await Promise.all([
+      const [overrides, allItems, coverageFor] = await Promise.all([
         providerBookingOverrides(ids),
         listBookableItems(org.id, { patientOnly: true }),
+        coverageAt(org.id),
       ]);
 
       // Profesionales que la política deja abiertos y práctica(s) que atienden.
@@ -142,6 +155,7 @@ export async function GET(req: Request) {
           providerId: c.provider.id,
           name: c.provider.name,
           specialty: c.provider.specialty,
+          coverage: coverageFor(c.provider.id),
           items: c.items.map((i) => ({
             itemId: i.id,
             name: i.name,

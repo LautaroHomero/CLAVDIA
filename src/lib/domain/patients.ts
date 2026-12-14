@@ -48,6 +48,8 @@ export interface ResolveOrCreatePatientInput {
   fullName?: string;
   dateOfBirth?: string;
   coverage?: string;
+  insurancePlan?: string;
+  insuranceMember?: string;
   phone?: string;
   email?: string;
   notes?: string;
@@ -117,6 +119,8 @@ export async function resolveOrCreatePatient(
     dni,
     dateOfBirth,
     coverage,
+    insurancePlan: input.insurancePlan,
+    insuranceMember: input.insuranceMember,
     phone,
     email,
     notes: input.notes,

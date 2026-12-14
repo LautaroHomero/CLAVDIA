@@ -6,6 +6,7 @@ import { SPECIALTIES } from "@/lib/domain/specialties";
 import { localToday } from "@/app/system-shared";
 import { ThemeToggle, Wordmark } from "@/app/ui";
 import { IntroBrand } from "@/app/brand-intro";
+import { INSURER_LIST, InsurerDatalist } from "@/app/insurer-datalist";
 
 type Screen = "login" | "choose" | "signup" | "new-org" | "reset";
 type OrgOpt = { id: string; name: string; address?: string; city?: string };
@@ -528,7 +529,7 @@ function PacienteSignup({ orgs, onDone }: { orgs: OrgOpt[]; onDone: () => void }
           <label className="block space-y-1.5"><span className={FORM_LABEL}>Fecha de nacimiento</span><input type="date" value={f.dateOfBirth} onChange={set("dateOfBirth")} max={localToday()} className={FORM_FIELD} /></label>
         </div>
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-3">
-          <label className="block space-y-1.5"><span className={FORM_LABEL}>Cobertura</span><input value={f.coverage} onChange={set("coverage")} placeholder="Obra social o prepaga" className={FORM_FIELD} /></label>
+          <label className="block space-y-1.5"><span className={FORM_LABEL}>Cobertura</span><input value={f.coverage} onChange={set("coverage")} list={INSURER_LIST} placeholder="Obra social, prepaga o Particular" className={FORM_FIELD} /><InsurerDatalist /></label>
           <label className="block space-y-1.5"><span className={FORM_LABEL}>Teléfono</span><input value={f.phone} onChange={set("phone")} className={FORM_FIELD} /></label>
         </div>
         <div className="space-y-1.5">

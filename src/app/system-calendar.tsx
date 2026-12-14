@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Elapsed } from "./ui";
+import { coverageMessage, type CoverageCheck } from "@/lib/domain/insurance-match";
 import { ChargeDialog } from "./charge-form";
 import {
   BTN,
@@ -731,6 +732,7 @@ function NewAppointment({
   onDone: (msg: string) => void;
 }) {
   const [patient, setPatient] = useState<PatientHit | null>(null);
+  const coverage = useCoverageCheck(patient?.patientId ?? null, slot.providerId);
   const [catalog, setCatalog] = useState<CatalogItem[] | null>(null);
   const [itemId, setItemId] = useState("");
   const [reason, setReason] = useState("");
@@ -808,6 +810,7 @@ function NewAppointment({
       <div className="space-y-1.5">
         <p className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Paciente</p>
         <PatientPicker selected={patient} onSelect={setPatient} autoFocus />
+        {patient && coverage && <CoverageNote check={coverage} />}
       </div>
       {items.length > 0 && (
         <div className="space-y-1.5">
@@ -850,6 +853,35 @@ function NewAppointment({
         </p>
       )}
     </>
+  );
+}
+
+/** Al elegir paciente: ¿este profesional atiende su obra social? (lo que cargó el consultorio). */
+function useCoverageCheck(patientId: string | null, providerId: string): CoverageCheck | null {
+  const [state, setState] = useState<{ key: string; check: CoverageCheck } | null>(null);
+  const key = patientId ? `${patientId}:${providerId}` : "";
+  useEffect(() => {
+    if (!patientId) return;
+    let alive = true;
+    fetch(`/api/organizations/insurers/check?${new URLSearchParams({ patientId, providerId })}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => alive && d.ok && setState({ key: `${patientId}:${providerId}`, check: d.check }))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [patientId, providerId]);
+  return state && state.key === key ? state.check : null;
+}
+
+function CoverageNote({ check }: { check: CoverageCheck }) {
+  if (check.status === "unknown") return null;
+  const warn = check.status === "not_accepted" || check.status === "other_provider";
+  return (
+    <p className={`text-[12px] ${warn ? "text-neutral-200" : "text-muted"}`} role={warn ? "alert" : undefined}>
+      {warn ? "⚠ " : ""}
+      {coverageMessage(check, ars)}
+    </p>
   );
 }
 

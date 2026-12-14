@@ -6,15 +6,17 @@ import type { Actor } from "@/lib/domain/types";
 import { ChangeRequestsCard, type ChangeReq } from "./change-requests";
 import { CobrosOnlinePanel } from "./cobros-online-panel";
 import { BIG, Field, Page, Row, Section, Switch, Tabs } from "./page-ui";
+import { ObrasSocialesTab } from "./obras-sociales-view";
 import { send } from "./precios-view";
 import { ProviderScheduleCard } from "./schedule-editor";
 import { BTN, BTN_DARK, DurationStatsCard } from "./system-shared";
 import { initials } from "./ui";
 
-type Tab = "datos" | "horarios" | "online" | "cobros";
+type Tab = "datos" | "horarios" | "obras" | "online" | "cobros";
 const TABS: { id: Tab; label: string }[] = [
   { id: "datos", label: "Datos" },
   { id: "horarios", label: "Horarios del equipo" },
+  { id: "obras", label: "Obras sociales" },
   { id: "online", label: "Turnos online" },
   { id: "cobros", label: "Cobros online" },
 ];
@@ -27,7 +29,7 @@ interface OrgData {
   hours: string;
 }
 
-/** Todo lo del consultorio activo, en cuatro pestañas. */
+/** Todo lo del consultorio activo, en pestañas. */
 export function ConsultorioView({
   actor,
   providers,
@@ -52,12 +54,13 @@ export function ConsultorioView({
   }, []);
 
   return (
-    <Page title={actor.activeOrg?.name ?? "Consultorio"} subtitle="Datos, horarios y turnos online del consultorio." flash={flash}>
+    <Page title={actor.activeOrg?.name ?? "Consultorio"} subtitle="Datos, horarios, obras sociales y turnos online del consultorio." flash={flash}>
       {actor.role === "recepcion" && <ChangeRequestsCard items={changeRequests} onDone={onDone} />}
       <Tabs value={tab} tabs={TABS} onChange={setTab} />
       <div>
         {tab === "datos" && <DatosTab onDone={onDone} />}
         {tab === "horarios" && <HorariosTab actor={actor} providers={providers} onDone={onDone} />}
+        {tab === "obras" && <ObrasSocialesTab onDone={onDone} />}
         {tab === "online" && <OnlineTab onDone={onDone} onOpenPrecios={onOpenPrecios} />}
         {tab === "cobros" && <CobrosOnlinePanel onDone={onDone} />}
       </div>
