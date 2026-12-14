@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { EXPENSE_CATEGORIES } from "@/lib/domain/expense-categories";
 import { chipCls } from "./booking-ui";
 import { METHOD_LABEL } from "./charge-form";
-import { ars, parseArs, send } from "./precios-view";
+import { ars, parseArs, send } from "./catalog-view";
 import { BTN_DARK, FIELD, localToday } from "./system-shared";
 
 /** Cargar un gasto: qué fue, cuánto, cómo se pagó y de qué día. */

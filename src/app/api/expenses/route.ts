@@ -1,5 +1,5 @@
 import { createExpense, expensesList, type ExpenseInput } from "@/lib/domain/expenses";
-import { actorOr401, bodyOf, respond } from "../prices/_http";
+import { actorOr401, bodyOf, respond } from "../catalog/_http";
 
 /** Gastos de un rango: `?from=AAAA-MM-DD&to=AAAA-MM-DD` (por defecto, hoy). */
 export async function GET(req: Request) {

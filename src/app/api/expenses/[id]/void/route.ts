@@ -1,5 +1,5 @@
 import { voidExpense } from "@/lib/domain/expenses";
-import { actorOr401, bodyOf, respond } from "../../../prices/_http";
+import { actorOr401, bodyOf, respond } from "../../../catalog/_http";
 
 /** Anula un gasto: `{ reason }`. No se borra: queda con el motivo. */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {

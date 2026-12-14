@@ -87,7 +87,7 @@ export function CajaView({ actor }: { actor: Actor }) {
   const [pending, refreshPending] = usePoll<{ ok: boolean; pending: Pending[] }>("/api/charges/pending", 15000);
   const [links, refreshLinks] = usePoll<{ ok: boolean; links: LinkRow[] }>("/api/payments/links", 15000);
   const [canVoid, setCanVoid] = useState(false);
-  // Gastos: los manejan los mismos que anulan cobros (canEditPrices); el resultado del mes, solo el admin.
+  // Gastos: los manejan los mismos que anulan cobros (canEditCatalog); el resultado del mes, solo el admin.
   const [expenses, refreshExpenses] = usePoll<{ ok: boolean; expenses: ExpenseRow[] }>(
     canVoid && date ? `/api/expenses?from=${date}&to=${date}` : null,
     30000,

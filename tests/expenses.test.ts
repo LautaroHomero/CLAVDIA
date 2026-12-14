@@ -33,7 +33,7 @@ mock.module("@/lib/db/repo", {
     getProvider: async (id: string) => (id === "prov_a" ? { id, organizationId: "org_1" } : { id, organizationId: "org_2" }),
   },
 });
-mock.module("@/lib/domain/billing", { namedExports: { canEditPrices: async () => canEdit } });
+mock.module("@/lib/domain/billing", { namedExports: { canEditCatalog: async () => canEdit } });
 
 let m: typeof import("@/lib/domain/expenses");
 before(async () => {

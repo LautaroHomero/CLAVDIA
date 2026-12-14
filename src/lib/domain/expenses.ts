@@ -9,7 +9,7 @@ import {
   type ExpenseCategory,
 } from "@/lib/db/expenses-repo";
 import { getProvider } from "@/lib/db/repo";
-import { canEditPrices } from "./billing";
+import { canEditCatalog } from "./billing";
 import { EXPENSE_CATEGORIES } from "./expense-categories";
 import { todayIso } from "./clock";
 import type { Actor } from "./types";
@@ -36,7 +36,7 @@ const ymd = (s: unknown) => (typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test
 
 async function editCtx(actor: Actor): Promise<Result<{ orgId: string }>> {
   if (actor.role === "paciente" || !actor.activeOrg) return fail("Solo el equipo del consultorio maneja gastos.", 403);
-  if (!(await canEditPrices(actor))) return fail("No tenés permiso para ver ni cargar gastos. Pedile a un administrador.", 403);
+  if (!(await canEditCatalog(actor))) return fail("No tenés permiso para ver ni cargar gastos. Pedile a un administrador.", 403);
   return { ok: true, orgId: actor.activeOrg.id };
 }
 
