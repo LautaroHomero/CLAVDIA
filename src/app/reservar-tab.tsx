@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { BTN_GHOST, BTN_PRIMARY, SECTION_TITLE, Spinner } from "./ui";
+import type { CoverageCheck } from "@/lib/domain/insurance-match";
 import { chipCls, dayLabel, dayParts, DayStrip, FIELD, hhmm, Sheet, TimeChips } from "./booking-ui";
 
 type SearchItem = { itemId: string; name: string; amount: number; durationMinutes: number | null };
@@ -10,12 +11,22 @@ type SearchProvider = {
   providerId: string;
   name: string;
   specialty: string;
+  /** ¿Atiende la cobertura del paciente? null = sin datos. */
+  coverage: CoverageCheck | null;
   items: SearchItem[];
   slots: SearchSlot[];
 };
 type SearchOrg = { organizationId: string; name: string; address: string; city: string; providers: SearchProvider[] };
 type MyOrg = { organizationId: string; name: string; address: string; city: string; bookable: boolean; lastVisit: string | null };
-type DirOrg = { organizationId: string; name: string; address: string; city: string; specialties: string[]; mine: boolean };
+type DirOrg = {
+  organizationId: string;
+  name: string;
+  address: string;
+  city: string;
+  specialties: string[];
+  mine: boolean;
+  coverage: CoverageCheck | null;
+};
 
 type PickedSlot = SearchSlot & { provider: SearchProvider };
 type Booked = {
@@ -35,6 +46,21 @@ const ini = (name: string) => {
   const pick = w.length > 1 ? [w[0], w[w.length - 1]] : w;
   return pick.map((x) => x[0]?.toUpperCase()).join("");
 };
+/** Lo que ve el paciente sobre su cobertura en este profesional; null = nada que decir. */
+function coverageForPatient(c: CoverageCheck | null): { text: string; warn: boolean } | null {
+  if (!c) return null;
+  switch (c.status) {
+    case "accepted":
+      return { text: `Con tu ${c.coverage}${c.copay ? ` · copago ${ars(c.copay)}` : ""}`, warn: false };
+    case "not_accepted":
+      return { text: `Este consultorio no atiende ${c.coverage}: el turno es particular.`, warn: true };
+    case "other_provider":
+      return { text: `Con este profesional no se atiende ${c.insurerName}: el turno es particular.`, warn: true };
+    default:
+      return null;
+  }
+}
+
 const lastVisitLabel = (d: string | null) => {
   if (!d) return "Todavía sin turnos";
   const p = dayParts(d);
@@ -509,6 +535,12 @@ export function ReservarTab({
               <div className="text-[12.5px] text-neutral-400">
                 {pickedItem.name} · {picked.provider.name} · <span className="tabular-nums">{ars(pickedItem.amount)}</span>
               </div>
+              {(() => {
+                const cov = coverageForPatient(picked.provider.coverage);
+                return cov ? (
+                  <div className={`text-[12.5px] ${cov.warn ? "text-neutral-200" : "text-neutral-400"}`}>{cov.text}</div>
+                ) : null;
+              })()}
             </div>
           ) : (
             <p className="text-[13px] text-neutral-400">Tocá un horario para reservarlo.</p>
@@ -636,6 +668,12 @@ function OrgSheet({
                   {[o.address, o.city].filter(Boolean).join(" · ")}
                 </span>
                 <span className="block truncate text-[12px] text-neutral-500">{o.specialties.join(" · ")}</span>
+                {o.coverage?.status === "accepted" && (
+                  <span className="block truncate text-[12px] text-neutral-400">Atiende {o.coverage.coverage}</span>
+                )}
+                {o.coverage?.status === "not_accepted" && (
+                  <span className="block truncate text-[12px] text-neutral-500">No atiende {o.coverage.coverage}</span>
+                )}
               </span>
               {o.mine && <span className="shrink-0 text-[11.5px] text-neutral-500">Tuyo</span>}
             </button>

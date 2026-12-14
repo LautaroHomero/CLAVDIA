@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BTN, BTN_DARK, FIELD, fmtDateTime, localToday, NewPatientForm } from "./system-shared";
+import { INSURER_LIST, InsurerDatalist } from "./insurer-datalist";
 import { ImportedHistoria } from "./import-historia";
 import { ProgressTab } from "./progress-tab";
 import { initials, Pill } from "./ui";
@@ -21,6 +22,10 @@ interface Ficha {
   phone: string;
   email: string;
   coverage: string;
+  /** La obra social sin el plan, para editarlos por separado. */
+  insurer: string;
+  insurancePlan: string;
+  insuranceMember: string;
   allergies: string[];
   activeConditions: string[];
   notes: string;
@@ -323,7 +328,9 @@ function FichaEditor({
           dateOfBirth: ficha.dateOfBirth,
           phone: ficha.phone,
           email: ficha.email,
-          coverage: ficha.coverage,
+          coverage: ficha.insurer,
+          insurancePlan: ficha.insurancePlan,
+          insuranceMember: ficha.insuranceMember,
           notes: ficha.notes,
           allergies: ficha.allergies,
           activeConditions: ficha.activeConditions,
@@ -479,6 +486,7 @@ function FichaEditor({
           </div>
       ) : (
         <div className="space-y-4">
+          <InsurerDatalist />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Nombre y apellido" value={ficha.fullName} onChange={(v) => upd("fullName", v)} />
             <Field label="DNI" value={ficha.dni} onChange={(v) => upd("dni", v)} />
@@ -489,7 +497,11 @@ function FichaEditor({
               type="date"
               max={localToday()}
             />
-            <Field label="Cobertura" value={ficha.coverage} onChange={(v) => upd("coverage", v)} />
+            <Field label="Obra social o prepaga" value={ficha.insurer} onChange={(v) => upd("insurer", v)} list={INSURER_LIST} placeholder="Particular" />
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Plan" value={ficha.insurancePlan} onChange={(v) => upd("insurancePlan", v)} />
+              <Field label="N° de afiliado" value={ficha.insuranceMember} onChange={(v) => upd("insuranceMember", v)} />
+            </div>
             <Field label="Teléfono" value={ficha.phone} onChange={(v) => upd("phone", v)} />
             <Field label="Email" value={ficha.email} onChange={(v) => upd("email", v)} />
           </div>
@@ -576,17 +588,29 @@ function Field({
   onChange,
   type,
   max,
+  list,
+  placeholder,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   type?: string;
   max?: string;
+  list?: string;
+  placeholder?: string;
 }) {
   return (
     <label className="space-y-1">
       <span className={LABEL}>{label}</span>
-      <input type={type ?? "text"} value={value} onChange={(e) => onChange(e.target.value)} max={max} className={FIELD} />
+      <input
+        type={type ?? "text"}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        max={max}
+        list={list}
+        placeholder={placeholder}
+        className={FIELD}
+      />
     </label>
   );
 }

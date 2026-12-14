@@ -579,6 +579,18 @@ el botón crea un pedido en vez de aplicar el cambio). Más _Mi ficha_ (datos,
 cobertura, alergias, condiciones, medicación con marca de crónica, consultorios)
 y _Mis pedidos de cambio_ en revisión.
 
+**Obras sociales** (_Consultorio → Obras sociales_, migración `0043`): cada consultorio decide con
+qué obras sociales y prepagas atiende (`organization_insurers`), opcionalmente solo con algunos
+profesionales, con copago y una nota para recepción. Lo editan los mismos que editan precios
+(`canEditPrices`). La pestaña también muestra de qué cobertura vienen los pacientes del consultorio,
+con un botón para sumar las que faltan. La cobertura del paciente sigue escribiéndose como texto
+(con sugerencias del catálogo `insurers`), pero al guardar el servidor reconoce la obra social y el
+plan ("osde 310" → OSDE, plan 310) y los guarda en `patients.insurer_id` / `insurance_plan`, más el
+número de afiliado. Al dar un turno, recepción ve si ese profesional atiende la cobertura del
+paciente (`GET /api/organizations/insurers/check`), y el paciente lo ve al reservar online
+(`coverage` en `/api/search/availability`). Sin ninguna cargada, el consultorio no ve avisos.
+Lógica: `src/lib/domain/insurance.ts` + `insurance-match.ts` (pura, con tests).
+
 ---
 
 ### 6.3 Importar datos de otro sistema

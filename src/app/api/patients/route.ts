@@ -152,6 +152,8 @@ async function staffCreateOrJoin(req: Request, actor: Actor) {
     dni?: string;
     dateOfBirth?: string;
     coverage?: string;
+    insurancePlan?: string;
+    insuranceMember?: string;
     phone?: string;
     email?: string;
     notes?: string;
@@ -163,6 +165,8 @@ async function staffCreateOrJoin(req: Request, actor: Actor) {
       fullName: body.fullName,
       dateOfBirth: body.dateOfBirth,
       coverage: body.coverage,
+      insurancePlan: typeof body.insurancePlan === "string" ? body.insurancePlan : undefined,
+      insuranceMember: typeof body.insuranceMember === "string" ? body.insuranceMember : undefined,
       phone: body.phone,
       email: body.email,
       notes: body.notes,

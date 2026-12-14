@@ -74,7 +74,13 @@ export interface Patient {
   dateOfBirth: ISODate;
   phone: string;
   email: string;
+  /** Lo que se muestra: "OSDE 310", "Particular". */
   coverage: string;
+  /** La obra social reconocida en `coverage` (catálogo de `insurers`); null = particular o no reconocida. */
+  insurerId?: string | null;
+  insurancePlan?: string;
+  /** Número de afiliado. */
+  insuranceMember?: string;
   allergies: string[];
   activeConditions: string[];
   medications: Medication[];

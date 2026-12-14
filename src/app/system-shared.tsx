@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { RescheduleSheet } from "./booking-ui";
+import { INSURER_LIST, InsurerDatalist } from "./insurer-datalist";
 
 // Shared primitives for the "Sistema" view (list, month calendar, patients).
 
@@ -509,7 +510,7 @@ export function NewPatientForm({
   const [found, setFound] = useState<{ patientId: string; fullName: string; dni: string; coverage: string } | null>(
     null,
   );
-  const [f, setF] = useState({ fullName: initialName, dateOfBirth: "", coverage: "", phone: "", email: "" });
+  const [f, setF] = useState({ fullName: initialName, dateOfBirth: "", coverage: "", insurancePlan: "", insuranceMember: "", phone: "", email: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
@@ -645,7 +646,12 @@ export function NewPatientForm({
         max={localToday()}
         className={FIELD}
       />
-      <input value={f.coverage} onChange={set("coverage")} placeholder="Cobertura (obra social / prepaga)" className={FIELD} />
+      <InsurerDatalist />
+      <input value={f.coverage} onChange={set("coverage")} list={INSURER_LIST} placeholder="Obra social o prepaga (o Particular)" className={FIELD} />
+      <div className="grid grid-cols-2 gap-2">
+        <input value={f.insurancePlan} onChange={set("insurancePlan")} placeholder="Plan (opcional)" className={FIELD} />
+        <input value={f.insuranceMember} onChange={set("insuranceMember")} placeholder="N° de afiliado (opcional)" className={FIELD} />
+      </div>
       <input value={f.phone} onChange={set("phone")} placeholder="Teléfono" className={FIELD} />
       <input value={f.email} onChange={set("email")} placeholder="Email" className={FIELD} />
       <div className="flex gap-2">
