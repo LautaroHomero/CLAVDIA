@@ -1,11 +1,11 @@
 import nodemailer, { type Transporter } from "nodemailer";
 
 /**
- * Outbound notifications (today: patient PIN-recovery codes).
+ * Outbound notifications (today: patient password-recovery codes).
  *
  * The provider is chosen per channel, based on which credentials are present
  * in the environment — not by one global switch — because a single request
- * (e.g. PIN recovery) may need to send over whichever channel the patient
+ * (e.g. password recovery) may need to send over whichever channel the patient
  * picked. `channel: "email"` goes through SMTP (nodemailer, e.g. a Gmail del
  * consultorio) if `SMTP_USER`/`SMTP_PASS` are set, else through Resend if
  * `RESEND_API_KEY` is set;
@@ -140,7 +140,7 @@ class ResendNotifier implements Notifier {
         console.error(`[notify:resend] Resend respondió ${res.status} al enviar a ${msg.to}: ${detail}`);
       }
     } catch (err) {
-      // Never let a delivery failure break the caller's flow (booking, PIN
+      // Never let a delivery failure break the caller's flow (booking, password
       // recovery, etc.) — this is best-effort, logged for follow-up.
       console.error(`[notify:resend] error de red enviando a ${msg.to}:`, err);
     }
@@ -185,7 +185,7 @@ class TwilioSmsNotifier implements Notifier {
         console.error(`[notify:twilio] Twilio respondió ${res.status} al enviar a ${msg.to}: ${detail}`);
       }
     } catch (err) {
-      // Never let a delivery failure break the caller's flow (booking, PIN
+      // Never let a delivery failure break the caller's flow (booking, password
       // recovery, etc.) — this is best-effort, logged for follow-up.
       console.error(`[notify:twilio] error de red enviando a ${msg.to}:`, err);
     }

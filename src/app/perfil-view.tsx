@@ -7,7 +7,9 @@ import { ChangeRequestsCard, type ChangeReq } from "./change-requests";
 import { BIG, Field, Page, Row, Section, Segmented } from "./page-ui";
 import { send } from "./precios-view";
 import { ProviderScheduleCard } from "./schedule-editor";
-import { BTN, BTN_DARK, DurationStatsCard } from "./system-shared";
+import { MfaRow } from "./mfa-setup";
+import { PasswordField, passwordIssue } from "./password-field";
+import { BTN, BTN_DARK, DurationStatsCard, FIELD } from "./system-shared";
 import { ThemeToggle } from "./ui";
 
 interface Profile {
@@ -69,9 +71,10 @@ export function PerfilView({
           </Section>
         )}
 
-        <Section title="Acceso y apariencia" description="El PIN lo elegís vos con un código de un solo uso.">
+        <Section title="Acceso y apariencia" description="La contraseña la elegís vos con un código de un solo uso. La verificación en dos pasos protege tu cuenta aunque se filtre la contraseña.">
           <div>
-            {profile && <PinRow email={profile.email} dni={profile.dni} />}
+            {profile && <PasswordRow email={profile.email} dni={profile.dni} name={profile.name} phone={profile.phone} />}
+            <MfaRow Row={Row} BTN={BTN} />
             <Row>
               <span className="min-w-0 flex-1">Tema</span>
               <ThemeToggle />
@@ -92,13 +95,13 @@ export function PerfilView({
 function ProfileForm({ initial, onSaved }: { initial: Profile; onSaved: (p: Profile) => void }) {
   const router = useRouter();
   const [f, setF] = useState({ name: initial.name, email: initial.email, phone: initial.phone, specialty: initial.specialty ?? "" });
-  const [pin, setPin] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
 
-  const needsPin = f.email.trim().toLowerCase() !== initial.email.trim().toLowerCase() || f.phone.trim() !== initial.phone.trim();
-  const dirty = needsPin || f.name !== initial.name || f.specialty !== (initial.specialty ?? "");
+  const needsPassword = f.email.trim().toLowerCase() !== initial.email.trim().toLowerCase() || f.phone.trim() !== initial.phone.trim();
+  const dirty = needsPassword || f.name !== initial.name || f.specialty !== (initial.specialty ?? "");
 
   return (
     <form
@@ -107,10 +110,10 @@ function ProfileForm({ initial, onSaved }: { initial: Profile; onSaved: (p: Prof
         e.preventDefault();
         setBusy(true);
         setError("");
-        const r = await send("/api/profile", "PATCH", { ...f, pin: needsPin ? pin : undefined });
+        const r = await send("/api/profile", "PATCH", { ...f, password: needsPassword ? password : undefined });
         setBusy(false);
         if (!r.ok) return setError(r.error ?? "No se pudo guardar.");
-        setPin("");
+        setPassword("");
         onSaved({ ...initial, ...f, specialty: initial.specialty === null ? null : f.specialty });
         router.refresh();
       }}
@@ -121,32 +124,29 @@ function ProfileForm({ initial, onSaved }: { initial: Profile; onSaved: (p: Prof
         <Field label="Email" type="email" value={f.email} onChange={set("email")} required />
         <Field label="Teléfono" value={f.phone} onChange={set("phone")} />
         <Field label="DNI" value={initial.dni} disabled readOnly />
-        {needsPin && (
-          <Field
-            label="Tu PIN actual (para cambiar email o teléfono)"
-            type="password"
-            inputMode="numeric"
-            maxLength={4}
-            autoComplete="off"
-            value={pin}
-            onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+        {needsPassword && (
+          <PasswordField
+            label="Tu contraseña actual (para cambiar email o teléfono)"
+            value={password}
+            onChange={setPassword}
+            inputClassName={`${FIELD} pr-[72px]`}
           />
         )}
       </div>
       {error && <p role="alert" className="text-[12.5px] text-neutral-200">{error}</p>}
-      <button type="submit" className={`${BTN_DARK} ${BIG} self-start`} disabled={busy || !dirty || (needsPin && pin.length !== 4)}>
+      <button type="submit" className={`${BTN_DARK} ${BIG} self-start`} disabled={busy || !dirty || (needsPassword && !password)}>
         Guardar
       </button>
     </form>
   );
 }
 
-/** Cambiar el PIN: el mismo código de un solo uso que «Olvidé mi PIN». Al guardarlo hay que volver a entrar. */
-function PinRow({ email, dni }: { email: string; dni: string }) {
+/** Cambiar la contraseña: el mismo código de un solo uso que «Olvidé mi contraseña». Al guardarla hay que volver a entrar. */
+function PasswordRow({ email, dni, name, phone }: { email: string; dni: string; name: string; phone: string }) {
   const router = useRouter();
   const [step, setStep] = useState<"idle" | "code">("idle");
   const [code, setCode] = useState("");
-  const [pin, setPin] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const id = email ? { email } : { dni };
@@ -154,7 +154,7 @@ function PinRow({ email, dni }: { email: string; dni: string }) {
   return (
     <>
       <Row>
-        <span className="min-w-0 flex-1">PIN de ingreso</span>
+        <span className="min-w-0 flex-1">Contraseña de ingreso</span>
         {step === "idle" ? (
           <button
             type="button"
@@ -169,7 +169,7 @@ function PinRow({ email, dni }: { email: string; dni: string }) {
               setMsg("Te mandamos un código por email. Vence en 10 minutos.");
             }}
           >
-            Cambiar PIN
+            Cambiar contraseña
           </button>
         ) : (
           <button type="button" className={BTN} onClick={() => (setStep("idle"), setMsg(""))}>
@@ -183,16 +183,18 @@ function PinRow({ email, dni }: { email: string; dni: string }) {
             onSubmit={async (e) => {
               e.preventDefault();
               setBusy(true);
-              const r = await send("/api/auth/pin-reset/confirm", "POST", { ...id, code, newPin: pin });
+              const r = await send("/api/auth/pin-reset/confirm", "POST", { ...id, code, newPassword: password });
               setBusy(false);
               if (!r.ok) return setMsg(r.error ?? "No se pudo cambiar.");
               router.replace("/login");
             }}
           >
             <Field label="Código" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
-            <Field label="PIN nuevo (4 dígitos)" type="password" inputMode="numeric" maxLength={4} autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />
-            <button type="submit" className={`${BTN_DARK} ${BIG}`} disabled={busy || code.length !== 6 || pin.length !== 4}>
-              Guardar PIN
+            <div className="min-w-[260px] flex-1">
+              <PasswordField label="Contraseña nueva" mode="new" value={password} onChange={setPassword} context={{ dni, email, name, phone }} inputClassName={`${FIELD} pr-[72px]`} />
+            </div>
+            <button type="submit" className={`${BTN_DARK} ${BIG}`} disabled={busy || code.length !== 6 || passwordIssue(password, { dni, email, name, phone }) !== null}>
+              Guardar contraseña
             </button>
           </form>
         )}

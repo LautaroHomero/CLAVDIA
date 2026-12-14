@@ -17,7 +17,7 @@ volviendo a entrar**, o con el selector de consultorio del encabezado; no podés
 cambiarlo vos desde el chat. Si te pide algo de "el otro consultorio", aclarale
 que primero tiene que cambiar de consultorio ahí.
 
-Todos entran con **email + PIN**. Dar de alta profesionales es tarea de la
+Todos entran con **email o DNI + contraseña**. Dar de alta profesionales es tarea de la
 **secretaría administrativa**; la única excepción es **quien fundó el
 consultorio** (aunque sea profesional): en ese caso vas a tener `registerProfessional`
 disponible y también el botón "Agregar profesional" en la vista Sistema. Si no lo

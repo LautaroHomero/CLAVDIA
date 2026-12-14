@@ -257,7 +257,7 @@ async function registerPatientStep(
     dni: patient.dni,
     message: alreadyExisted
       ? `${patient.fullName} (DNI ${patient.dni}) ya estaba en el sistema; lo/la sumé a ${orgName}.`
-      : `Paciente dado de alta en ${orgName}. Ya puede entrar: con su DNI o email y "Olvidé mi PIN" elige su PIN.`,
+      : `Paciente dado de alta en ${orgName}. Ya puede entrar: con su DNI o email y "Olvidé mi contraseña" elige su contraseña.`,
   };
 }
 
@@ -323,7 +323,7 @@ async function registerProfessional(
     const mail = (email ?? "").trim().toLowerCase();
     if (!fullName?.trim()) return { ok: false, error: "Persona nueva: pedí el nombre." };
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
-      return { ok: false, error: "Persona nueva: pedí un email válido (le sirve para recuperar el PIN)." };
+      return { ok: false, error: "Persona nueva: pedí un email válido (le sirve para recuperar la contraseña)." };
     }
     if ((phone ?? "").replace(/\D/g, "").length < 8) {
       return { ok: false, error: "Persona nueva: pedí un teléfono válido." };
@@ -333,8 +333,6 @@ async function registerProfessional(
         name: fullName,
         email: mail,
         role: "recepcion",
-        pinHash: "",
-        pinSalt: "",
         dni,
         phone,
       })
@@ -344,7 +342,7 @@ async function registerProfessional(
       ok: true,
       role: "recepcion",
       name: fullName,
-      message: `Secretaría dada de alta. Entra con su DNI o email y "Olvidé mi PIN" para elegir su PIN.`,
+      message: `Secretaría dada de alta. Entra con su DNI o email y "Olvidé mi contraseña" para elegir su contraseña.`,
     };
   }
 
@@ -374,7 +372,7 @@ async function registerProfessional(
     return { ok: false, error: "Indicá el tipo de profesional (especialidad / profesión)." };
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
-    return { ok: false, error: "Profesional nuevo: pedí un email válido (le sirve para recuperar el PIN)." };
+    return { ok: false, error: "Profesional nuevo: pedí un email válido (le sirve para recuperar la contraseña)." };
   }
   if ((phone ?? "").replace(/\D/g, "").length < 8) {
     return { ok: false, error: "Profesional nuevo: pedí un teléfono válido." };
@@ -398,7 +396,7 @@ async function registerProfessional(
     name: provider.name,
     specialty: provider.specialty,
     roomLabel: provider.roomLabel,
-    message: `Profesional dado de alta con agenda. Entra con su DNI o email y "Olvidé mi PIN" para elegir su PIN.`,
+    message: `Profesional dado de alta con agenda. Entra con su DNI o email y "Olvidé mi contraseña" para elegir su contraseña.`,
   };
 }
 
@@ -1327,7 +1325,7 @@ export const secretaryTools = {
 
   registerPatient: {
     description:
-      "Da de alta un paciente en ESTE consultorio (médico/a o recepción). Si el paciente YA está en el sistema, con el DNI alcanza: se lo suma a este consultorio sin pedir nada más. Si es NUEVO, pedí además: nombre y apellido, fecha de nacimiento (AAAA-MM-DD), cobertura, email y teléfono (el email y el teléfono son obligatorios para el paciente nuevo: le sirven para recuperar el PIN y entrar). En ambos casos el paciente queda habilitado a entrar con su DNI o email y 'Olvidé mi PIN'.",
+      "Da de alta un paciente en ESTE consultorio (médico/a o recepción). Si el paciente YA está en el sistema, con el DNI alcanza: se lo suma a este consultorio sin pedir nada más. Si es NUEVO, pedí además: nombre y apellido, fecha de nacimiento (AAAA-MM-DD), cobertura, email y teléfono (el email y el teléfono son obligatorios para el paciente nuevo: le sirven para recuperar la contraseña y entrar). En ambos casos el paciente queda habilitado a entrar con su DNI o email y 'Olvidé mi contraseña'.",
     inputSchema: z.object({
       dni: z.string().describe("DNI del paciente (obligatorio siempre)"),
       fullName: z.string().optional().describe("Solo si es paciente nuevo"),
@@ -1342,12 +1340,12 @@ export const secretaryTools = {
 
   registerProfessional: {
     description:
-      "Da de alta a alguien del equipo en ESTE consultorio (secretaría administrativa, o el/la fundador/a). Elegí `role`: 'medico' (default) para un/a profesional o 'recepcion' para secretaría administrativa. Si la persona YA está en el sistema, con el DNI alcanza: se la suma acá (el profesional con agenda propia). Si es NUEVA, pedí además: nombre, email y teléfono (y la especialidad si es 'medico'). La persona entra con su DNI o email y 'Olvidé mi PIN' para elegir su PIN — no se asignan PINs a mano.",
+      "Da de alta a alguien del equipo en ESTE consultorio (secretaría administrativa, o el/la fundador/a). Elegí `role`: 'medico' (default) para un/a profesional o 'recepcion' para secretaría administrativa. Si la persona YA está en el sistema, con el DNI alcanza: se la suma acá (el profesional con agenda propia). Si es NUEVA, pedí además: nombre, email y teléfono (y la especialidad si es 'medico'). La persona entra con su DNI o email y 'Olvidé mi contraseña' para elegir su contraseña — no se asignan contraseñas a mano.",
     inputSchema: z.object({
       role: z.enum(["medico", "recepcion"]).optional().describe("'medico' (default) o 'recepcion'"),
       dni: z.string().describe("DNI de la persona (obligatorio siempre)"),
       fullName: z.string().optional().describe("Nombre con título si es profesional; solo si es persona nueva"),
-      email: z.string().optional().describe("Email para ingresar / recuperar PIN; obligatorio si es persona nueva"),
+      email: z.string().optional().describe("Email para ingresar / recuperar contraseña; obligatorio si es persona nueva"),
       phone: z.string().optional().describe("Teléfono; obligatorio si es persona nueva"),
       specialty: z.string().optional().describe("Tipo de profesional (solo role='medico', persona nueva)"),
       roomLabel: z.string().optional(),

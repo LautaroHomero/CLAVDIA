@@ -1,5 +1,5 @@
 // Sesión: el token va al llavero del teléfono (SecureStore), nunca a AsyncStorage.
-// Al abrir la app se valida contra /api/auth/me; si el PIN cambió o se revocó, vuelve al login.
+// Al abrir la app se valida contra /api/auth/me; si la contraseña cambió o se revocó, vuelve al login.
 
 import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -14,12 +14,13 @@ type Status = "loading" | "out" | "in";
 interface SessionCtx {
   status: Status;
   actor: Actor | null;
-  /** Devuelve los consultorios si el profesional tiene más de uno y tiene que elegir. */
+  /** Devuelve los consultorios si el profesional tiene más de uno y tiene que elegir, o "mfa" si falta el código de dos pasos. */
   login: (
     identifier: string,
-    pin: string,
+    password: string,
     organizationId?: string,
-  ) => Promise<{ id: string; name: string; role: Role }[] | null>;
+    code?: string,
+  ) => Promise<{ id: string; name: string; role: Role }[] | "mfa" | null>;
   logout: () => Promise<void>;
 }
 
@@ -63,12 +64,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, [clear]);
 
-  const login = useCallback<SessionCtx["login"]>(async (identifier, pin, organizationId) => {
+  const login = useCallback<SessionCtx["login"]>(async (identifier, password, organizationId, code) => {
     const res = await api<LoginResponse>("/api/auth/login", {
       method: "POST",
-      body: { identifier, pin, organizationId, client: "mobile" },
+      body: { identifier, password, organizationId, code, client: "mobile" },
     });
     if (res.needsOrg) return res.organizations;
+    if (res.mfaRequired) return "mfa";
     setToken(res.token);
     await SecureStore.setItemAsync(KEY, JSON.stringify({ token: res.token, actor: res.actor }));
     setActor(res.actor);

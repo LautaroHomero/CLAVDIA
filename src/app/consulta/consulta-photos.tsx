@@ -6,6 +6,7 @@ import { usePoll } from "../assistant/panels";
 import { GuidedCamera } from "../guided-camera";
 import { Segmented, Switch } from "../page-ui";
 import { uploadPhoto } from "../progress-client";
+import { ProgressTab } from "../progress-tab";
 import { BTN, FIELD, localToday } from "../system-shared";
 
 /*
@@ -27,7 +28,7 @@ interface Photo {
 const thumb = (id: string) => `/api/progress/${id}?size=thumb`;
 const full = (id: string) => `/api/progress/${id}`;
 
-export function ConsultaPhotos({ patientId, consultationId, readOnly }: { patientId: string; consultationId: string; readOnly: boolean }) {
+export function ConsultaPhotos({ patientId, patientName, consultationId, readOnly }: { patientId: string; patientName: string; consultationId: string; readOnly: boolean }) {
   const [data, load] = usePoll<{ ok: boolean; photos?: Photo[]; hasConsent?: boolean }>(`/api/patients/${patientId}/progress`, 600_000);
   const [open, setOpen] = useState(false);
   const photos = useMemo(() => (data?.ok ? (data.photos ?? []) : []), [data]);
@@ -45,6 +46,7 @@ export function ConsultaPhotos({ patientId, consultationId, readOnly }: { patien
       {open && (
         <Panel
           patientId={patientId}
+          patientName={patientName}
           consultationId={consultationId}
           readOnly={readOnly}
           photos={photos}
@@ -60,6 +62,7 @@ export function ConsultaPhotos({ patientId, consultationId, readOnly }: { patien
 
 function Panel({
   patientId,
+  patientName,
   consultationId,
   readOnly,
   photos,
@@ -69,6 +72,7 @@ function Panel({
   onClose,
 }: {
   patientId: string;
+  patientName: string;
   consultationId: string;
   readOnly: boolean;
   photos: Photo[];
@@ -90,6 +94,8 @@ function Panel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(0);
+  // "Sacar foto" o "Evolución" (la línea de tiempo, comparador y medidas del paciente, sin salir de la consulta).
+  const [view, setView] = useState<"foto" | "evolucion">("foto");
 
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : ""), [file]);
   useEffect(() => () => (preview ? URL.revokeObjectURL(preview) : undefined), [preview]);
@@ -155,7 +161,7 @@ function Panel({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Fotos de la consulta">
-      <div className="flex max-h-[92vh] w-full max-w-[560px] flex-col gap-4 overflow-auto rounded-xl border border-neutral-800 bg-surface p-5 light:rounded-[20px] light:border-transparent light:bg-white">
+      <div className={`flex max-h-[92vh] w-full ${view === "evolucion" ? "max-w-[1120px]" : "max-w-[560px]"} flex-col gap-4 overflow-auto rounded-xl border border-neutral-800 bg-surface p-5 light:rounded-[20px] light:border-transparent light:bg-white`}>
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
             <h3 className="font-display text-[18px]">Fotos de la consulta</h3>
@@ -166,7 +172,23 @@ function Panel({
           </button>
         </div>
 
-        {mine.length > 0 && (
+        <div role="group" aria-label="Qué ver" className="flex w-fit rounded-pill border border-neutral-800 p-0.5 text-[12.5px]">
+          {(["foto", "evolucion"] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={view === v}
+              onClick={() => setView(v)}
+              className={`rounded-pill px-3 py-1 transition-colors ${view === v ? "bg-fg text-bg" : "text-neutral-400 hover:text-neutral-200"}`}
+            >
+              {v === "foto" ? "Sacar foto" : `Evolución${photos.length ? ` · ${photos.length}` : ""}`}
+            </button>
+          ))}
+        </div>
+
+        {view === "evolucion" && <ProgressTab patientId={patientId} patientName={patientName} />}
+
+        {view === "foto" && mine.length > 0 && (
           <div>
             <p className="mb-1.5 text-[12px] text-neutral-500">De esta consulta · {mine.length}</p>
             <div className="flex gap-2 overflow-x-auto pb-1">
@@ -183,7 +205,7 @@ function Panel({
           </div>
         )}
 
-        {readOnly ? (
+        {view === "foto" && (readOnly ? (
           <p className="text-[13px] text-neutral-400">La consulta está cerrada: ya no se pueden sumar fotos desde acá. Podés agregarlas desde la ficha del paciente.</p>
         ) : (
           <>
@@ -279,7 +301,7 @@ function Panel({
               </p>
             )}
           </>
-        )}
+        ))}
       </div>
       {camera && (
         <GuidedCamera

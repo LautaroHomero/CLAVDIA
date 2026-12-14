@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type { Actor } from "@/lib/domain/types";
 
 const calls: string[] = [];
-const user = { id: "u1", name: "Ana Paz", email: "ana@x.com", phone: "1155550000", dni: "30111222", pinHash: "h", pinSalt: "s" };
+const user = { id: "u1", name: "Ana Paz", email: "ana@x.com", phone: "1155550000", dni: "30111222", passwordHash: "h" };
 const other = { ...user, id: "u2", email: "otro@x.com" };
 const track = (name: string) => async () => void calls.push(name);
 
@@ -26,7 +26,9 @@ mock.module("@/lib/db/repo", {
     saveDailyReport: track("saveDailyReport"),
   },
 });
-mock.module("@/lib/auth/pin", { namedExports: { verifyPin: (pin: string) => pin === "1234" } });
+mock.module("@/lib/auth/password", {
+  namedExports: { PASSWORD_MAX: 128, verifyPassword: async (pw: string) => pw === "una clave de prueba larga" },
+});
 mock.module("@/lib/auth/throttle", {
   namedExports: {
     clearFailures: track("clearFailures"),
@@ -56,19 +58,19 @@ test("solo quien administra cambia los datos del consultorio", async () => {
   assert.deepEqual(calls, ["updateOrganization"]);
 });
 
-test("cambiar el nombre no pide PIN; cambiar email o teléfono, sí", async () => {
+test("cambiar el nombre no pide contraseña; cambiar email o teléfono, sí", async () => {
   assert.equal((await account.updateOwnProfile(actor("recepcion"), { ...same, name: "Ana P." })).ok, true);
   for (const change of [{ email: "nuevo@x.com" }, { phone: "1166660000" }]) {
     calls.length = 0;
     assert.equal((await account.updateOwnProfile(actor("recepcion"), { ...same, ...change })).ok, false);
-    assert.equal((await account.updateOwnProfile(actor("recepcion"), { ...same, ...change, pin: "0000" })).ok, false);
+    assert.equal((await account.updateOwnProfile(actor("recepcion"), { ...same, ...change, password: "otra equivocada" })).ok, false);
     assert.deepEqual(calls, ["recordFailure"]);
-    assert.equal((await account.updateOwnProfile(actor("recepcion"), { ...same, ...change, pin: "1234" })).ok, true);
+    assert.equal((await account.updateOwnProfile(actor("recepcion"), { ...same, ...change, password: "una clave de prueba larga" })).ok, true);
   }
 });
 
 test("no se puede tomar el email de otra cuenta", async () => {
-  const r = await account.updateOwnProfile(actor("recepcion"), { ...same, email: "otro@x.com", pin: "1234" });
+  const r = await account.updateOwnProfile(actor("recepcion"), { ...same, email: "otro@x.com", password: "una clave de prueba larga" });
   assert.equal(r.ok, false);
   assert.ok(!calls.includes("updateStaffProfile"));
 });

@@ -518,3 +518,9 @@ textarea:focus-visible {
     opacity: 0;
   }
 }
+
+/* Barra de avance indeterminada (importaciones: no sabemos cuánto falta). */
+@keyframes cl-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}

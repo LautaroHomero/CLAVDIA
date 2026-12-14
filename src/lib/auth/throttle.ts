@@ -3,7 +3,7 @@ import { getSql } from "@/lib/db/connection";
 /**
  * Límite de intentos con bloqueo creciente, guardado en Postgres (el servidor
  * es serverless: un Map en memoria no sirve). Se usa en el login y en el pedido
- * de códigos para que un PIN de 4 dígitos no se pueda adivinar por fuerza bruta.
+ * de códigos para que una contraseña no se pueda adivinar por fuerza bruta.
  */
 const WINDOW_MS = 24 * 60 * 60 * 1000; // los fallos se olvidan tras 24 h sin intentos
 const BASE_LOCK_S = 15 * 60; // primer bloqueo: 15 min, luego se duplica
@@ -56,4 +56,4 @@ export async function clearFailures(key: string): Promise<void> {
 }
 
 export const lockMessage = (seconds: number) =>
-  `Demasiados intentos. Probá de nuevo en ${Math.max(1, Math.ceil(seconds / 60))} min o usá «Olvidé mi PIN».`;
+  `Demasiados intentos. Probá de nuevo en ${Math.max(1, Math.ceil(seconds / 60))} min o usá «Olvidé mi contraseña».`;

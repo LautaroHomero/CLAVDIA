@@ -405,9 +405,15 @@ function LinkResult({ link, who, kind, onDone }: { link: { url: string; amount: 
   const text = `${kind === "seña" ? "Para confirmar tu turno, pagá la seña" : "Te dejamos el link para pagar"} de ${ars(link.amount)}: ${link.url}`;
   return (
     <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h3 className="font-display text-[18px] font-medium">Link listo</h3>
+        <p className="text-[13.5px] text-neutral-400">
+          {who ? `${who.split(" · ")[0]} lo puede pagar` : "Se puede pagar"} desde su celular, sin ingresar.
+        </p>
+      </div>
       <p className="text-[13.5px] text-neutral-300">
-        Link de pago por <span className="font-medium text-fg">{ars(link.amount)}</span>
-        {who ? ` para ${who.split(" · ")[0]}` : ""}. Cuando se pague, el cobro aparece solo en Caja.
+        Link de pago · <span className="font-medium text-fg">{ars(link.amount)}</span>
+        <span className="block text-[12.5px] text-neutral-500">Vence en 72 horas · Mercado Pago</span>
       </p>
       <input readOnly value={link.url} onFocus={(e) => e.currentTarget.select()} className={`${FIELD} w-full text-[12.5px]`} />
       <div className="flex flex-wrap gap-2">
@@ -421,13 +427,16 @@ function LinkResult({ link, who, kind, onDone }: { link: { url: string; amount: 
           {copied ? "Copiado" : "Copiar link"}
         </button>
         <a className={BTN} href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer">
-          Mandar por WhatsApp
+          Enviar por WhatsApp
         </a>
         <span className="flex-1" />
         <button className={BTN_DARK} onClick={onDone}>
           Listo
         </button>
       </div>
+      <p className="text-[12.5px] text-neutral-500">
+        {who ? `Cuando ${who.split(" · ")[0].split(" ")[0]} pague` : "Cuando se pague"}, el cobro se registra solo. Mientras tanto aparece en «Links pendientes».
+      </p>
     </div>
   );
 }

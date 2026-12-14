@@ -94,12 +94,15 @@ export function ConsultaView({
   onAppointmentChange,
   patientId,
   onPatientOpened,
+  onInProgressChange,
 }: {
   actor: Actor;
   appointmentId: string | null;
   onAppointmentChange: (id: string | null) => void;
   patientId?: string | null;
   onPatientOpened?: () => void;
+  /** Avisa al contenedor si hay una consulta empezada y sin cerrar (para no dejarla inconclusa). */
+  onInProgressChange?: (inProgress: boolean) => void;
 }) {
   const [view, setView] = useState<View | null>(null);
   const [opening, setOpening] = useState(false);
@@ -144,6 +147,9 @@ export function ConsultaView({
     go();
   }, [patientId, open, onPatientOpened]);
 
+  // Al salir de la vista (o cerrar la sesión) ya no hay nada en curso.
+  useEffect(() => () => onInProgressChange?.(false), [onInProgressChange]);
+
   if (!view) {
     return (
       <ConsultaPicker
@@ -161,6 +167,7 @@ export function ConsultaView({
       key={`${view.consultation.id}-${nonce}`}
       actor={actor}
       view={view}
+      onInProgressChange={onInProgressChange}
       onClose={() => {
         setView(null);
         onAppointmentChange(null);
@@ -326,7 +333,17 @@ function TopBar({
 // La sesión de consulta
 // ---------------------------------------------------------------------------
 
-function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; onClose: () => void }) {
+function ConsultaSession({
+  actor,
+  view,
+  onClose,
+  onInProgressChange,
+}: {
+  actor: Actor;
+  view: View;
+  onClose: () => void;
+  onInProgressChange?: (inProgress: boolean) => void;
+}) {
   const c = view.consultation;
   const resumed = c.status === "signed" ? "signed" : c.note ? "review" : "idle";
   const [phase, setPhase] = useState<Phase>(resumed);
@@ -345,6 +362,14 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
   const [error, setError] = useState<string | null>(null);
   const [consent, setConsent] = useState(c.transcript.length > 0);
   const [manual, setManual] = useState("");
+  /** Cómo se toma lo conversado: escuchando (dictado) o escrito por el profesional. Se puede cambiar cuando quiera. */
+  const [mode, setMode] = useState<"escuchar" | "escribir">("escuchar");
+
+  // Empezada (se dictó, se escribió o hay nota) y no firmada: no se puede ir a otro lado a medio camino.
+  const inProgress = phase !== "signed" && (phase !== "idle" || lines.length > 0);
+  useEffect(() => {
+    onInProgressChange?.(inProgress);
+  }, [inProgress, onInProgressChange]);
 
   const speech = useSpeechRecognition({
     onFinal: (text) => setLines((l) => [...l, { speaker: "?", text }]),
@@ -423,6 +448,10 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
     else speech.stop();
     setPhase("paused");
   }
+  function pickMode(m: "escuchar" | "escribir") {
+    if (m === "escribir" && rec) pauseRec(); // al escribir se deja de escuchar: nada se graba sin que el profesional lo quiera
+    setMode(m);
+  }
   function addManual() {
     const t = manual.trim();
     if (!t) return;
@@ -494,7 +523,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
     }
   }
 
-  const canFinish = (rec || phase === "paused") && (lines.length > 0 || (serverStt && rec));
+  const canFinish = (rec || phase === "paused" || (mode === "escribir" && phase === "idle")) && (lines.length > 0 || (serverStt && rec));
   const showActs = phase === "review" || phase === "signing" || phase === "signed";
   const sel = proposals.filter((p) => selected[p.id]);
   const needsAck = sel.some((p) => p.kind === "rx" && p.alerts?.length && !ack[p.id]);
@@ -511,7 +540,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <TopBar actor={actor} phase={phase} onReset={onClose} />
+      <TopBar actor={actor} phase={phase} onReset={inProgress ? undefined : onClose} />
 
       {/* Franja del paciente */}
       <div className="flex shrink-0 flex-wrap items-center gap-x-[18px] gap-y-2 border-b border-neutral-800 px-6 py-3.5">
@@ -533,7 +562,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
           <span className="hidden text-[12.5px] text-neutral-400 lg:inline">{p.medications.join(" · ")}</span>
         )}
         <span className="flex-1" />
-        {p && actor.role === "medico" && <ConsultaPhotos patientId={p.id} consultationId={c.id} readOnly={phase === "signed"} />}
+        {p && actor.role === "medico" && <ConsultaPhotos patientId={p.id} patientName={p.fullName} consultationId={c.id} readOnly={phase === "signed"} />}
         {view.appointment && (
           <span className="text-[12.5px] text-neutral-400">
             Turno {view.appointment.time}
@@ -545,6 +574,60 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[460px_minmax(0,1fr)] lg:overflow-hidden">
         {/* Izquierda: esfera + transcripción */}
         <div className="flex min-h-0 flex-col border-neutral-800 lg:border-r">
+          {(phase === "idle" || phase === "rec" || phase === "paused") && (
+            <div className="flex items-center justify-between gap-3 border-b border-neutral-800 px-6 py-2.5">
+              <span className="text-[11px] uppercase tracking-[.08em] text-neutral-500">Lo conversado</span>
+              <div role="group" aria-label="Cómo tomar lo conversado" className="flex rounded-pill border border-neutral-800 p-0.5 text-[12.5px]">
+                {(["escuchar", "escribir"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    aria-pressed={mode === m}
+                    onClick={() => pickMode(m)}
+                    className={`rounded-pill px-3 py-1 transition-colors ${mode === m ? "bg-fg text-bg" : "text-neutral-400 hover:text-neutral-200"}`}
+                  >
+                    {m === "escuchar" ? "Escuchar" : "Escribir"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {mode === "escribir" && (phase === "idle" || phase === "rec" || phase === "paused") ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                addManual();
+              }}
+              className="flex flex-col gap-2.5 border-b border-neutral-800 px-6 py-4"
+            >
+              <textarea
+                value={manual}
+                onChange={(e) => setManual(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    addManual();
+                  }
+                }}
+                rows={4}
+                aria-label="Lo conversado en la consulta"
+                placeholder="Escribí lo que te cuenta el paciente, lo que ves y lo que indicás. Cada vez que agregás queda como una línea."
+                className="w-full resize-y rounded-md border border-neutral-800 bg-transparent px-3 py-2 text-[14px] leading-[1.55] outline-none focus:border-accent-700"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] text-neutral-500">⌘/Ctrl + Enter para agregar · {lines.length} {lines.length === 1 ? "línea" : "líneas"}</span>
+                <div className="flex gap-2">
+                  <button disabled={!manual.trim()} className={`${BTN_GHOST} h-[34px] px-3.5`}>
+                    Agregar
+                  </button>
+                  <button type="button" onClick={finish} disabled={!canFinish} className={`${BTN_PRIMARY} h-[34px]`}>
+                    <StopIcon size={14} />
+                    Redactar la nota
+                  </button>
+                </div>
+              </div>
+            </form>
+          ) : (
           <div className="flex flex-col items-center gap-4 border-b border-neutral-800 px-6 pb-[22px] pt-[30px]">
             <button
               onClick={() => (rec ? pauseRec() : phase === "idle" || phase === "paused" ? consent && startRec() : null)}
@@ -599,6 +682,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
               </p>
             )}
           </div>
+          )}
 
           <div className="flex justify-between px-6 pb-1.5 pt-3.5 text-[11px] uppercase tracking-[.08em] text-neutral-500">
             <span>{serverStt ? "Transcripción" : "Transcripción en vivo"}</span>
@@ -635,7 +719,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
               </div>
             )}
           </div>
-          {(phase === "idle" || phase === "paused") && (
+          {mode === "escuchar" && (phase === "idle" || phase === "paused") && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -886,7 +970,7 @@ function SpeakerTag({ speaker }: { speaker: TranscriptSegment["speaker"] }) {
   return <span className="pt-[3px] text-[11px] uppercase tracking-[.06em] text-neutral-600">···</span>;
 }
 
-/** La esfera del dictado: un aro con ondas mientras escucha. Escala con la amplitud real del micrófono. */
+/** La esfera: único color de la UI. Escala con la amplitud real del micrófono. */
 function Orb({
   rec,
   writing,
@@ -896,16 +980,39 @@ function Orb({
   writing: boolean;
   innerRef: React.RefObject<HTMLDivElement | null>;
 }) {
+  const spd = rec ? 2.4 : writing ? 4 : 10;
   return (
     <div ref={innerRef} className="transition-transform duration-75 ease-out">
-      <div className="relative flex h-[150px] w-[150px] items-center justify-center rounded-full border border-neutral-600">
-        {rec && (
-          <>
-            <span aria-hidden className="cl-wave absolute inset-0 rounded-full border border-fg" />
-            <span aria-hidden className="cl-wave absolute inset-0 rounded-full border border-fg" style={{ animationDelay: "1.2s" }} />
-          </>
-        )}
-        {writing ? <Spinner size={30} /> : <MicrophoneIcon size={36} weight="light" className={rec ? "text-fg" : "text-neutral-400"} />}
+      <div
+        className="cl-orb relative h-[150px] w-[150px] overflow-hidden rounded-full"
+        style={{
+          background: "var(--orb-bg)",
+          boxShadow: rec ? "var(--orb-glow-rec)" : "var(--orb-glow-idle)",
+          animation: rec ? "none" : "cl-breathe 5s ease-in-out infinite",
+          transition: "box-shadow .6s",
+        }}
+      >
+        <div
+          className="absolute inset-[-30%]"
+          style={{
+            background: "var(--orb-conic)",
+            filter: "blur(22px)",
+            opacity: rec ? 0.95 : 0.55,
+            transition: "opacity .6s",
+            animation: `cl-spin ${spd}s linear infinite`,
+          }}
+        />
+        <div
+          className="absolute inset-[-15%]"
+          style={{
+            background: "radial-gradient(circle at 35% 30%, rgba(255,255,255,.8), transparent 42%)",
+            mixBlendMode: "screen",
+            filter: "blur(6px)",
+            animation: `cl-spin ${spd * 1.5}s linear infinite reverse`,
+          }}
+        />
+        <div className="absolute inset-0 rounded-full" style={{ background: "var(--orb-shade)" }} />
+        <div className="absolute inset-0 rounded-full" style={{ boxShadow: "var(--orb-edge)" }} />
       </div>
     </div>
   );

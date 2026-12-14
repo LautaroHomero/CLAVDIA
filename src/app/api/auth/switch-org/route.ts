@@ -1,5 +1,5 @@
 import { membershipsForUser } from "@/lib/db/repo";
-import { claimsFromRequest, sessionSetCookie, signSession } from "@/lib/auth/session";
+import { claimsFromRequest, lastOrgSetCookie, sessionSetCookie, signSession } from "@/lib/auth/session";
 import { hydrateActor } from "@/lib/auth/actor";
 
 /** Staff with more than one organization can switch which one is active. */
@@ -14,8 +14,8 @@ export async function POST(req: Request) {
   if (!mem) return Response.json({ ok: false, error: "No pertenecés a esa organización." }, { status: 400 });
 
   const next = { ...claims, activeOrgId: mem.organizationId, role: mem.role };
-  return Response.json(
-    { ok: true, actor: await hydrateActor(next) },
-    { headers: { "Set-Cookie": sessionSetCookie(signSession(next)) } },
-  );
+  // El consultorio elegido queda como el de entrada la próxima vez.
+  const headers = new Headers({ "Set-Cookie": sessionSetCookie(signSession(next)) });
+  headers.append("Set-Cookie", lastOrgSetCookie(mem.organizationId));
+  return Response.json({ ok: true, actor: await hydrateActor(next) }, { headers });
 }
