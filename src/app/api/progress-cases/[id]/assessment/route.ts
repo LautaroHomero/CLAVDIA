@@ -10,7 +10,7 @@ type Ctx = { params: Promise<{ id: string }> };
 /** Solo el profesional del seguimiento; el paciente nunca ve esto y el agente de IA no lo propone. */
 async function authorize(req: Request, ctx: Ctx) {
   const actor = await actorFromRequest(req);
-  if (!actor) return { error: Response.json({ error: "No autenticado." }, { status: 401 }) };
+  if (!actor) return { error: Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 }) };
   const { id } = await ctx.params;
   const owner = await getCaseOwner(id);
   if (!owner || !canManagePhoto(actor, owner)) return { error: Response.json({ error: "Seguimiento no encontrado." }, { status: 404 }) };

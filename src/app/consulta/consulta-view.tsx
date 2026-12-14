@@ -21,6 +21,7 @@ import { BTN_GHOST, BTN_PRIMARY, Caret, FadeRule, firstName, greeting, initials,
 import { useMicLevel, useSpeechRecognition } from "../use-speech";
 import { recorderSupported, useChunkedRecorder } from "../use-recorder";
 import { ConsultaPhotos } from "./consulta-photos";
+import { errorText } from "@/lib/domain/messages";
 
 /*
  * 1c · Consulta con dictado.
@@ -120,7 +121,7 @@ export function ConsultaView({
       setView(j as View);
       setNonce((n) => n + 1);
     } catch (e) {
-      setOpenError((e as Error).message);
+      setOpenError(errorText(e));
     } finally {
       setOpening(false);
     }
@@ -459,7 +460,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
       setNote(j.note);
       if (j.notice) setError(j.notice);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
       setPhase("paused");
     }
   }
@@ -489,7 +490,7 @@ function ConsultaSession({ actor, view, onClose }: { actor: Actor; view: View; o
       setFailed(j.failed ?? []);
       setPhase("signed");
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
       setPhase("review");
     }
   }
@@ -1023,7 +1024,7 @@ function InsumosPanel({ consultationId, appointmentId }: { consultationId: strin
         if (!r.ok || !j.ok) throw new Error(j.error ?? "No se pudo descontar.");
         out.push(`${u.item.name}: −${j.taken}${j.shortfall ? ` (faltaron ${j.shortfall})` : ""}${j.low ? " · stock bajo" : ""}`);
       } catch (e) {
-        setErr(`${u.item.name}: ${(e as Error).message}`);
+        setErr(`${u.item.name}: ${errorText(e)}`);
         rest.push(u);
       }
     }

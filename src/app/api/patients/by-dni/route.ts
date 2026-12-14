@@ -10,7 +10,7 @@ import { DNI_INVALID_ERROR, dniLooksValid } from "@/lib/domain/patients";
  */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   if (actor.role === "paciente") {
     return Response.json({ error: "Solo personal del consultorio." }, { status: 403 });
   }

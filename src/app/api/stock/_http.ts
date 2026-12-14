@@ -5,7 +5,7 @@ import type { Actor } from "@/lib/domain/types";
 /** Helpers de los endpoints de stock: la autorización de fondo vive en `domain/stock.ts`. */
 export async function actorOr401(req: Request): Promise<Actor | Response> {
   const actor = await actorFromRequest(req);
-  return actor ?? Response.json({ ok: false, error: "No autenticado." }, { status: 401 });
+  return actor ?? Response.json({ ok: false, error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 }
 
 export function respond<T extends object>(r: Result<T>): Response {

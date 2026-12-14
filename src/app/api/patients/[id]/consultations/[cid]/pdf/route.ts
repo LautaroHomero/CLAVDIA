@@ -16,7 +16,7 @@ const NOTE = [
 /** La ficha de la visita en PDF (sin la transcripción). Mismo acceso que verla en pantalla. */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string; cid: string }> }) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const { id, cid } = await ctx.params;
   const r = await visitSheet(actor, id, cid);
   if (!r.ok) return Response.json({ error: r.error }, { status: r.status });

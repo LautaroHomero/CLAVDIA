@@ -1,7 +1,7 @@
 import { actorFromRequest } from "@/lib/auth/actor";
 import { getOrgProfile, updateOrgProfile, type Result } from "@/lib/domain/account";
 
-const unauth = () => Response.json({ ok: false, error: "No autenticado." }, { status: 401 });
+const unauth = () => Response.json({ ok: false, error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 const respond = <T extends object>(r: Result<T>) =>
   r.ok ? Response.json(r) : Response.json({ ok: false, error: r.error }, { status: r.status });
 

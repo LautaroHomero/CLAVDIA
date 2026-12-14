@@ -36,7 +36,7 @@ async function view(r: AppointmentChangeRequest) {
 /** Pending manual-change requests, scoped to the caller. */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 
   let list: AppointmentChangeRequest[];
   if (actor.role === "paciente") {
@@ -56,7 +56,7 @@ export async function GET(req: Request) {
 /** Approve or reject a pending change request (staff only) — approval executes it. */
 export async function POST(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ ok: false, error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ ok: false, error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   if (actor.role === "paciente") {
     return Response.json({ ok: false, error: "Solo el profesional o recepción deciden." }, { status: 403 });
   }

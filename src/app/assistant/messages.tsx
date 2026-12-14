@@ -12,6 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import type { PatientBriefing } from "@/lib/domain/briefing";
 import { BTN_GHOST, BTN_PRIMARY, Caret, Pulse, Spinner } from "../ui";
+import { errorText } from "@/lib/domain/messages";
 
 /*
  * Todo lo que se dibuja en el hilo sale de `chat.messages[].parts` (useChat):
@@ -393,7 +394,7 @@ export function ApprovalCard({
     try {
       await respond(token, { approved: ok, note: note.trim() || undefined });
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
       setSending(false);
     }
   }
@@ -520,7 +521,7 @@ export function ChoiceCard({ part, actionable, variant }: { part: Part; actionab
       await respond(token, { answer: a });
     } catch (e) {
       setPicked(null);
-      setErr((e as Error).message);
+      setErr(errorText(e));
     }
   }
 

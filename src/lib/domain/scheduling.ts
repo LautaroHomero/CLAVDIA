@@ -6,6 +6,7 @@
  * keeps the live-agenda notices in sync.
  */
 import { todayIso, isStaleStart } from "@/lib/domain/clock";
+import { msg, whenLabel } from "@/lib/domain/messages";
 import { sendPushToPatient } from "@/lib/notify/push";
 import {
   notifyAppointmentBooked,
@@ -106,8 +107,8 @@ export async function bookAppointment(args: {
   notify?: boolean;
 }): Promise<SchedulingResult<{ appointment: Appointment; price: number }>> {
   const slot = await getSlot(args.slotId);
-  if (!slot) return { ok: false, error: `El horario ${args.slotId} no existe.` };
-  if (slot.taken) return { ok: false, error: `El horario ${args.slotId} ya fue tomado.` };
+  if (!slot) return { ok: false, error: msg.slotMissing };
+  if (slot.taken) return { ok: false, error: msg.slotTaken(whenLabel(slot.start, todayIso())) };
   const item = args.itemId ? await getPriceItem(args.organizationId, args.itemId) : undefined;
   if (args.itemId && (!item || !item.active || (item.providerId && item.providerId !== slot.providerId))) {
     return { ok: false, error: "Esa práctica no está disponible con este profesional." };
@@ -131,9 +132,9 @@ export async function cancelAppointment(
   appointmentId: string,
 ): Promise<SchedulingResult<{ appointment: Appointment; notices: WaitingNotice[] }>> {
   const existing = await getAppointment(appointmentId);
-  if (!existing) return { ok: false, error: `El turno ${appointmentId} no existe.` };
+  if (!existing) return { ok: false, error: msg.appointmentMissing };
   if (existing.status !== "scheduled") {
-    return { ok: false, error: `El turno ${appointmentId} está ${existing.status}.` };
+    return { ok: false, error: msg.appointmentNotPending(existing.status) };
   }
   const appointment = await cancelAppointmentById(appointmentId);
   await clearNoticesForAppointment(appointmentId);
@@ -153,13 +154,13 @@ export async function rescheduleAppointment(
   SchedulingResult<{ appointment: Appointment; previousAppointmentId: string; notices: WaitingNotice[] }>
 > {
   const existing = await getAppointment(appointmentId);
-  if (!existing) return { ok: false, error: `El turno ${appointmentId} no existe.` };
+  if (!existing) return { ok: false, error: msg.appointmentMissing };
   if (existing.status !== "scheduled") {
-    return { ok: false, error: `El turno ${appointmentId} está ${existing.status}.` };
+    return { ok: false, error: msg.appointmentNotPending(existing.status) };
   }
   const slot = await getSlot(newSlotId);
   if (!slot || slot.taken) {
-    return { ok: false, error: `El nuevo horario ${newSlotId} no está disponible.` };
+    return { ok: false, error: msg.slotUnavailable };
   }
   await cancelAppointmentById(appointmentId);
   await clearNoticesForAppointment(appointmentId);
@@ -205,9 +206,9 @@ export async function closeAppointment(
   outcome: "completed" | "no-show",
 ): Promise<SchedulingResult<{ appointment: Appointment }>> {
   const appt = await getAppointment(appointmentId);
-  if (!appt) return { ok: false, error: `El turno ${appointmentId} no existe.` };
+  if (!appt) return { ok: false, error: msg.appointmentMissing };
   if (appt.status !== "scheduled" && appt.status !== "in-progress") {
-    return { ok: false, error: `El turno ya está ${appt.status}.` };
+    return { ok: false, error: msg.appointmentNotPending(appt.status) };
   }
   await setAppointmentStatus(appointmentId, outcome);
   await clearNoticesForAppointment(appointmentId);
@@ -262,10 +263,10 @@ export async function moveAppointmentFlow(
   to: FlowTarget,
 ): Promise<SchedulingResult<{ appointment: Appointment; from: FlowState }>> {
   const appt = await getAppointment(appointmentId);
-  if (!appt) return { ok: false, error: `El turno ${appointmentId} no existe.` };
+  if (!appt) return { ok: false, error: msg.appointmentMissing };
   const from = flowState(appt);
   if (!allowedFlow(appt).includes(to)) {
-    return { ok: false, error: `No se puede pasar de «${from}» a «${to}».` };
+    return { ok: false, error: msg.flowNotAllowed(from, to) };
   }
 
   switch (to) {

@@ -19,7 +19,7 @@ import {
 /** Live-agenda snapshot for the side panel. Role- and org-aware. */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 
   if (actor.role === "medico" && actor.activeOrg?.providerId) {
     const a = await providerAgenda(actor.activeOrg.providerId, todayIso());

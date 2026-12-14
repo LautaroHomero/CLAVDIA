@@ -9,7 +9,7 @@ import { patientInOrg } from "@/lib/db/repo";
  */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const org = actor.activeOrg;
   if (actor.role !== "medico" || !org?.providerId) {
     return Response.json({ error: "Los estudios son solo para el/la profesional." }, { status: 403 });

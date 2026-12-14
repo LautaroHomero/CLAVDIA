@@ -8,7 +8,7 @@ const LATE: LateChangePolicy[] = ["direct", "needs_approval"];
 /** The professional's own policy for manual appointment changes on their agenda. */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const providerId = actor.role === "medico" ? actor.activeOrg?.providerId : undefined;
   if (!providerId) return Response.json({ error: "Solo el profesional." }, { status: 403 });
   return Response.json({ ok: true, settings: await getProviderSettings(providerId) });
@@ -16,7 +16,7 @@ export async function GET(req: Request) {
 
 export async function PATCH(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ ok: false, error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ ok: false, error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const providerId = actor.role === "medico" ? actor.activeOrg?.providerId : undefined;
   if (!providerId) return Response.json({ ok: false, error: "Solo el profesional." }, { status: 403 });
 

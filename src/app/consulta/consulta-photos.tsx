@@ -7,6 +7,7 @@ import { GuidedCamera } from "../guided-camera";
 import { Segmented, Switch } from "../page-ui";
 import { uploadPhoto } from "../progress-client";
 import { BTN, FIELD, localToday } from "../system-shared";
+import { errorText } from "@/lib/domain/messages";
 
 /*
  * Fotos durante la consulta. Un botón en la franja del paciente abre un panel para sacar la foto SIN cortar el dictado
@@ -130,7 +131,7 @@ function Panel({
       setSaved((n) => n + 1);
       reload();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -147,7 +148,7 @@ function Panel({
       setSeen(mine.length);
       setQr({ image: await QRCode.toDataURL(d.url, { margin: 1, width: 240 }) });
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

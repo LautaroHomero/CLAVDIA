@@ -23,7 +23,7 @@ async function checkAccess(actor: Actor, patientId: string): Promise<Access> {
       : { ok: false, status: 403, error: "Solo podés ver tu propia ficha." };
   }
   const orgId = actor.activeOrg?.id;
-  if (!orgId) return { ok: false, status: 400, error: "Sin organización activa." };
+  if (!orgId) return { ok: false, status: 400, error: "Elegí un consultorio para seguir." };
   return (await patientInOrg(patientId, orgId))
     ? { ok: true }
     : { ok: false, status: 403, error: "Ese paciente no está en este consultorio." };
@@ -49,7 +49,7 @@ async function ficha(patientId: string) {
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const { id } = await ctx.params;
   if (!(await getPatient(id))) return Response.json({ error: "Paciente no encontrado." }, { status: 404 });
   const access = await checkAccess(actor, id);
@@ -60,7 +60,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ ok: false, error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ ok: false, error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   if (actor.role === "paciente") {
     return Response.json({ ok: false, error: "La ficha la edita el consultorio." }, { status: 403 });
   }

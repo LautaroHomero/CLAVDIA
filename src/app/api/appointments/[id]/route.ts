@@ -11,7 +11,7 @@ import { cancelAppointment, rescheduleAppointment } from "@/lib/domain/schedulin
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ ok: false, error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ ok: false, error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 
   const { id } = await ctx.params;
   const appt = await getAppointment(id);
@@ -44,7 +44,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ ok: false, error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ ok: false, error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 
   const { id } = await ctx.params;
   const appt = await getAppointment(id);

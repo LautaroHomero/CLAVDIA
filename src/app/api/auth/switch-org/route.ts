@@ -6,7 +6,7 @@ import { hydrateActor } from "@/lib/auth/actor";
 export async function POST(req: Request) {
   const claims = claimsFromRequest(req);
   if (!claims || claims.role === "paciente") {
-    return Response.json({ ok: false, error: "No corresponde." }, { status: 403 });
+    return Response.json({ ok: false, error: "No tenés permiso para hacer esto." }, { status: 403 });
   }
   const { organizationId } = (await req.json()) as { organizationId?: string };
   const mems = await membershipsForUser(claims.userId);

@@ -135,7 +135,7 @@ export async function POST(req: Request) {
 
 async function staffCreateOrJoin(req: Request, actor: Actor) {
   const orgId = actor.activeOrg?.id;
-  if (!orgId) return Response.json({ ok: false, error: "Sin organización activa." }, { status: 400 });
+  if (!orgId) return Response.json({ ok: false, error: "Elegí un consultorio para seguir." }, { status: 400 });
   const orgName = actor.activeOrg?.name ?? "este consultorio";
 
   const body = (await req.json()) as {

@@ -12,7 +12,7 @@ const TARGETS: FlowTarget[] = ["waiting", "in-progress", "completed", "left", "n
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ ok: false, error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ ok: false, error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   if (actor.role === "paciente") {
     return Response.json({ ok: false, error: "Esto lo maneja el consultorio." }, { status: 403 });
   }
