@@ -542,6 +542,13 @@ el botón crea un pedido en vez de aplicar el cambio). Más _Mi ficha_ (datos,
 cobertura, alergias, condiciones, medicación con marca de crónica, consultorios)
 y _Mis pedidos de cambio_ en revisión.
 
+**Gastos** (_Caja → Registrar gasto_, migración `0035`): lo que sale del consultorio (alquiler,
+sueldos, insumos, servicios, impuestos…), con categoría, importe, medio de pago y fecha (no a
+futuro). No se borra: se anula con motivo, como un cobro. Los cargan, ven y anulan los mismos que
+manejan precios (`canEditPrices`). Caja muestra los gastos del día y el neto (cobrado − gastos); el
+admin ve además **Este mes**: ingresos, gastos, resultado y gastos por categoría
+(`GET /api/finance/result`). Lógica: `src/lib/domain/expenses.ts`.
+
 ---
 
 ## 7. Modelo de datos (Postgres / Supabase)
