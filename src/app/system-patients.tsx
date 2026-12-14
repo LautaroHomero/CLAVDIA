@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BTN, BTN_DARK, FIELD, fmtDateTime, localToday, NewPatientForm } from "./system-shared";
+import { ImportedHistoria } from "./import-historia";
 import { ProgressTab } from "./progress-tab";
 import { initials, Pill } from "./ui";
 
@@ -241,6 +242,8 @@ function FichaEditor({
   const [tab, setTab] = useState<"datos" | "historia" | "medicacion" | "estudios" | "fotos">("datos");
   const [visits, setVisits] = useState<Visit[] | null>(null);
   const [openVisit, setOpenVisit] = useState<string | null>(null);
+  // Mientras se importa una historia de otro sistema, el panel ocupa el lugar de las consultas.
+  const [importingHist, setImportingHist] = useState(false);
 
   useEffect(() => {
     if (!canSeeNotes) return;
@@ -440,7 +443,10 @@ function FichaEditor({
       {!ficha ? (
         <p className="text-[13px] text-muted">Cargando ficha…</p>
       ) : tab === "historia" ? (
-        <HistoriaClinica visits={visits} patientId={patientId} onOpen={setOpenVisit} />
+        <div className="flex flex-col gap-5">
+          <ImportedHistoria patientId={patientId} patientName={ficha.fullName} patientDni={ficha.dni} onOpenChange={setImportingHist} />
+          {!importingHist && <HistoriaClinica visits={visits} patientId={patientId} onOpen={setOpenVisit} />}
+        </div>
       ) : tab === "estudios" ? (
         <Studies studies={studies} />
       ) : tab === "fotos" ? (
@@ -525,7 +531,7 @@ function FichaEditor({
 
 /**
  * Shown once, right after an alta, on the ficha we just created. Sends the
- * same "Olvidé mi PIN" flow the person would trigger themselves, so the
+ * same "Olvidé mi contraseña" flow the person would trigger themselves, so the
  * staff doesn't have to explain how to log in by word of mouth.
  */
 function AccessInstructionsPrompt({ dni }: { dni: string }) {

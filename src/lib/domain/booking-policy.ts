@@ -3,7 +3,7 @@
  * Una sola función, usada por todos los callers: endpoints REST, tools del agente y búsqueda.
  * Solo aplica al rol `paciente`: recepción y profesionales siempre pueden reservar.
  */
-import { catalogItemForReason, getPriceItem, type PriceItem } from "@/lib/db/billing-repo";
+import { catalogItemForReason, getCatalogItem, type CatalogItem } from "@/lib/db/billing-repo";
 import { getOrganization, getProviderSettings } from "@/lib/db/repo";
 import type { PatientBooking } from "./types";
 
@@ -37,10 +37,10 @@ export async function resolveBookingItem(args: {
   itemId?: string;
   reason: string;
   forPatient: boolean;
-}): Promise<{ ok: true; item: PriceItem | null } | { ok: false; error: string }> {
-  let item: PriceItem | null = null;
+}): Promise<{ ok: true; item: CatalogItem | null } | { ok: false; error: string }> {
+  let item: CatalogItem | null = null;
   if (args.itemId) {
-    const found = await getPriceItem(args.orgId, args.itemId);
+    const found = await getCatalogItem(args.orgId, args.itemId);
     const valid =
       found &&
       found.active &&

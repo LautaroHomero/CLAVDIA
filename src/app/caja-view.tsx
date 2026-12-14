@@ -6,7 +6,7 @@ import type { DayReport } from "@/lib/db/repo";
 import { usePoll } from "./assistant/panels";
 import { BTN, BTN_DARK } from "./system-shared";
 import { BIG, Page } from "./page-ui";
-import { ars, send } from "./precios-view";
+import { ars, send } from "./catalog-view";
 import { ChargeDialog, METHOD_LABEL } from "./charge-form";
 import { ExpenseDialog } from "./expense-form";
 import { EXPENSE_CATEGORIES } from "@/lib/domain/expense-categories";
@@ -100,7 +100,7 @@ export function CajaView({ actor }: { actor: Actor }) {
   const [closing, setClosing] = useState(false);
 
   useEffect(() => {
-    fetch("/api/prices", { cache: "no-store" })
+    fetch("/api/catalog", { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => setCanVoid(Boolean(d.canEdit)))
       .catch(() => {});

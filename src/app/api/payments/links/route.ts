@@ -1,6 +1,6 @@
 import { createPaymentLink, pendingLinks } from "@/lib/domain/payments";
 import type { ChargeInput } from "@/lib/domain/charges";
-import { actorOr401, bodyOf, respond } from "../../prices/_http";
+import { actorOr401, bodyOf, respond } from "../../catalog/_http";
 
 /** Links de Mercado Pago pendientes de pago. */
 export async function GET(req: Request) {

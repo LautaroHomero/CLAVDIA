@@ -43,6 +43,8 @@ export interface PatientIndication {
   kind: "mensaje" | "receta" | "orden" | "derivacion";
   date: string; // ISO
   organizationId: string;
+  /** Profesional que la emitió (null en registros anteriores que no lo guardaron). */
+  provider: string | null;
   title: string;
   body: string;
 }
@@ -51,18 +53,22 @@ export async function listIndicationsForPatient(patientId: string, orgIds: strin
   if (orgIds.length === 0) return [];
   const sql = getSql();
   const [msgs, rxs, labs, refs] = await Promise.all([
-    sql`SELECT id, organization_id, body, sent_at FROM patient_messages
-        WHERE patient_id = ${patientId} AND organization_id = ANY(${orgIds})
-        ORDER BY sent_at DESC LIMIT 50`,
-    sql`SELECT id, organization_id, medication, note, requested_at, decided_by FROM prescription_requests
-        WHERE patient_id = ${patientId} AND organization_id = ANY(${orgIds}) AND status = 'approved'
-        ORDER BY requested_at DESC LIMIT 50`,
-    sql`SELECT id, organization_id, tests, indication, status, created_at FROM lab_orders
-        WHERE patient_id = ${patientId} AND organization_id = ANY(${orgIds})
-        ORDER BY created_at DESC LIMIT 50`,
-    sql`SELECT id, organization_id, specialty, reason, urgency, created_at FROM referrals
-        WHERE patient_id = ${patientId} AND organization_id = ANY(${orgIds})
-        ORDER BY created_at DESC LIMIT 50`,
+    sql`SELECT m.id, m.organization_id, m.body, m.sent_at, pr.name AS provider FROM patient_messages m
+        LEFT JOIN providers pr ON pr.id = m.provider_id
+        WHERE m.patient_id = ${patientId} AND m.organization_id = ANY(${orgIds})
+        ORDER BY m.sent_at DESC LIMIT 50`,
+    sql`SELECT x.id, x.organization_id, x.medication, x.note, x.requested_at, x.decided_by, pr.name AS provider FROM prescription_requests x
+        LEFT JOIN providers pr ON pr.id = x.provider_id
+        WHERE x.patient_id = ${patientId} AND x.organization_id = ANY(${orgIds}) AND x.status = 'approved'
+        ORDER BY x.requested_at DESC LIMIT 50`,
+    sql`SELECT o.id, o.organization_id, o.tests, o.indication, o.status, o.created_at, pr.name AS provider FROM lab_orders o
+        LEFT JOIN providers pr ON pr.id = o.provider_id
+        WHERE o.patient_id = ${patientId} AND o.organization_id = ANY(${orgIds})
+        ORDER BY o.created_at DESC LIMIT 50`,
+    sql`SELECT f.id, f.organization_id, f.specialty, f.reason, f.urgency, f.created_at, pr.name AS provider FROM referrals f
+        LEFT JOIN providers pr ON pr.id = f.from_provider_id
+        WHERE f.patient_id = ${patientId} AND f.organization_id = ANY(${orgIds})
+        ORDER BY f.created_at DESC LIMIT 50`,
   ]);
 
   const out: PatientIndication[] = [
@@ -71,6 +77,7 @@ export async function listIndicationsForPatient(patientId: string, orgIds: strin
       kind: "mensaje" as const,
       date: r.sent_at as string,
       organizationId: r.organization_id as string,
+      provider: (r.provider as string | null) ?? null,
       title: "Indicaciones de tu consulta",
       body: r.body as string,
     })),
@@ -79,8 +86,9 @@ export async function listIndicationsForPatient(patientId: string, orgIds: strin
       kind: "receta" as const,
       date: r.requested_at as string,
       organizationId: r.organization_id as string,
+      provider: (r.provider as string | null) ?? (r.decided_by as string | null) ?? null,
       title: `Receta · ${r.medication as string}`,
-      body: [(r.note as string) ?? "", r.decided_by ? `Indicó: ${r.decided_by as string}` : ""].filter(Boolean).join("\n"),
+      body: (r.note as string) ?? "",
     })),
     ...(labs as unknown as Row[]).map((r) => {
       let tests: string[] = [];
@@ -94,6 +102,7 @@ export async function listIndicationsForPatient(patientId: string, orgIds: strin
         kind: "orden" as const,
         date: r.created_at as string,
         organizationId: r.organization_id as string,
+        provider: (r.provider as string | null) ?? null,
         title: r.status === "resulted" ? "Estudios (con resultado)" : "Orden de estudios",
         body: [tests.join(", "), (r.indication as string) ?? ""].filter(Boolean).join("\n"),
       };
@@ -104,6 +113,7 @@ export async function listIndicationsForPatient(patientId: string, orgIds: strin
       kind: "derivacion" as const,
       date: r.created_at as string,
       organizationId: r.organization_id as string,
+      provider: (r.provider as string | null) ?? null,
       title: `Interconsulta · ${r.specialty as string}`,
       body: [r.reason as string, r.urgency !== "normal" ? `Prioridad: ${r.urgency as string}` : ""].filter(Boolean).join("\n"),
     })),

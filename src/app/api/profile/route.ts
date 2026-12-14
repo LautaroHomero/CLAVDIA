@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   return actor ? respond(await getStaffProfile(actor)) : unauth();
 }
 
-/** `{ name, email, phone, specialty?, pin? }` — el PIN solo si cambia email o teléfono. */
+/** `{ name, email, phone, specialty?, password? }` — la contraseña actual solo si cambia email o teléfono. */
 export async function PATCH(req: Request) {
   const actor = await actorFromRequest(req);
   if (!actor) return unauth();

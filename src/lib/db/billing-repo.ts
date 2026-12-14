@@ -11,13 +11,13 @@ import { getSql } from "./connection";
 type Row = Record<string, unknown>;
 const uid = (p: string) => `${p}_${randomUUID().slice(0, 8)}`;
 
-export type PriceKind = "consulta" | "tratamiento" | "producto";
+export type CatalogKind = "consulta" | "tratamiento" | "producto";
 export type BillingSource = "manual" | "agent";
 
-export interface PriceItem {
+export interface CatalogItem {
   id: string;
   organizationId: string;
-  kind: PriceKind;
+  kind: CatalogKind;
   name: string;
   amount: number;
   providerId: string | null;
@@ -46,10 +46,10 @@ export interface BillingWho {
   source: BillingSource;
 }
 
-const toItem = (r: Row): PriceItem => ({
+const toItem = (r: Row): CatalogItem => ({
   id: r.id as string,
   organizationId: r.organization_id as string,
-  kind: r.kind as PriceKind,
+  kind: r.kind as CatalogKind,
   name: r.name as string,
   amount: Number(r.amount),
   providerId: (r.provider_id as string) ?? null,
@@ -60,42 +60,42 @@ const toItem = (r: Row): PriceItem => ({
   patientBookable: r.patient_bookable == null ? true : Boolean(r.patient_bookable),
 });
 
-export async function getPricingRoles(orgId: string): Promise<StaffRole[]> {
-  const [r] = (await getSql()`SELECT pricing_roles FROM organizations WHERE id = ${orgId}`) as unknown as Row[];
-  return JSON.parse((r?.pricing_roles as string) || "[]") as StaffRole[];
+export async function getCatalogRoles(orgId: string): Promise<StaffRole[]> {
+  const [r] = (await getSql()`SELECT catalog_roles FROM organizations WHERE id = ${orgId}`) as unknown as Row[];
+  return JSON.parse((r?.catalog_roles as string) || "[]") as StaffRole[];
 }
 
-export async function setPricingRoles(orgId: string, roles: StaffRole[]): Promise<void> {
-  await getSql()`UPDATE organizations SET pricing_roles = ${JSON.stringify(roles)} WHERE id = ${orgId}`;
+export async function setCatalogRoles(orgId: string, roles: StaffRole[]): Promise<void> {
+  await getSql()`UPDATE organizations SET catalog_roles = ${JSON.stringify(roles)} WHERE id = ${orgId}`;
 }
 
-export async function listPriceItems(orgId: string, includeInactive = false): Promise<PriceItem[]> {
+export async function listCatalogItems(orgId: string, includeInactive = false): Promise<CatalogItem[]> {
   const rows = (await getSql()`
     SELECT i.*, p.name AS provider_name
-    FROM price_list_items i LEFT JOIN providers p ON p.id = i.provider_id
+    FROM catalog_items i LEFT JOIN providers p ON p.id = i.provider_id
     WHERE i.organization_id = ${orgId} AND (i.active OR ${includeInactive})
     ORDER BY i.kind, lower(i.name), p.name NULLS FIRST`) as unknown as Row[];
   return rows.map(toItem);
 }
 
-export async function getPriceItem(orgId: string, id: string): Promise<PriceItem | undefined> {
+export async function getCatalogItem(orgId: string, id: string): Promise<CatalogItem | undefined> {
   const [r] = (await getSql()`
     SELECT i.*, p.name AS provider_name
-    FROM price_list_items i LEFT JOIN providers p ON p.id = i.provider_id
+    FROM catalog_items i LEFT JOIN providers p ON p.id = i.provider_id
     WHERE i.id = ${id} AND i.organization_id = ${orgId}`) as unknown as Row[];
   return r ? toItem(r) : undefined;
 }
 
-export async function createPriceItem(
+export async function createCatalogItem(
   orgId: string,
-  v: { kind: PriceKind; name: string; amount: number; providerId: string | null; stockItemId: string | null },
+  v: { kind: CatalogKind; name: string; amount: number; providerId: string | null; stockItemId: string | null },
   who: BillingWho,
 ): Promise<string> {
   const id = uid("pli");
   const now = realNowIso();
   await getSql().begin(async (tx) => {
     await tx`
-      INSERT INTO price_list_items (id, organization_id, kind, name, amount, provider_id, stock_item_id, created_at)
+      INSERT INTO catalog_items (id, organization_id, kind, name, amount, provider_id, stock_item_id, created_at)
       VALUES (${id}, ${orgId}, ${v.kind}, ${v.name}, ${v.amount}, ${v.providerId}, ${v.stockItemId}, ${now})`;
     await tx`
       INSERT INTO price_history (id, organization_id, item_id, old_amount, new_amount, changed_by, changed_by_name, source, changed_at)
@@ -105,9 +105,9 @@ export async function createPriceItem(
 }
 
 /** Actualiza un ítem; si cambia el importe deja la entrada en el historial. */
-export async function updatePriceItem(
+export async function updateCatalogItem(
   orgId: string,
-  cur: PriceItem,
+  cur: CatalogItem,
   v: {
     name: string;
     amount: number;
@@ -121,7 +121,7 @@ export async function updatePriceItem(
   const now = realNowIso();
   await getSql().begin(async (tx) => {
     await tx`
-      UPDATE price_list_items
+      UPDATE catalog_items
       SET name = ${v.name}, amount = ${v.amount}, active = ${v.active}, stock_item_id = ${v.stockItemId},
           duration_minutes = ${v.durationMinutes === undefined ? cur.durationMinutes : v.durationMinutes},
           patient_bookable = ${v.patientBookable ?? cur.patientBookable}
@@ -154,12 +154,12 @@ export async function listPriceHistory(orgId: string, itemId: string): Promise<P
  * 1) un tratamiento/consulta cuyo nombre coincida con el motivo (el del profesional gana al general; entre
  * varios, el de nombre más largo), 2) si no, la consulta del profesional o la general.
  */
-export async function catalogItemForReason(providerId: string, reason: string): Promise<PriceItem | null> {
+export async function catalogItemForReason(providerId: string, reason: string): Promise<CatalogItem | null> {
   const sql = getSql();
   const r = reason.trim().toLowerCase();
   const rows = (await sql`
     SELECT i.*
-    FROM price_list_items i JOIN providers p ON p.organization_id = i.organization_id
+    FROM catalog_items i JOIN providers p ON p.organization_id = i.organization_id
     WHERE p.id = ${providerId} AND i.active AND i.kind IN ('consulta', 'tratamiento')
       AND (i.provider_id = ${providerId} OR i.provider_id IS NULL)`) as unknown as Row[];
   if (rows.length === 0) return null;
@@ -183,9 +183,9 @@ export async function catalogPriceForReason(providerId: string, reason: string):
  * consulta. Cada una vale para su profesional (`providerId`) o para todos (`null`); opcionalmente
  * solo las que el paciente puede elegir solo.
  */
-export async function listBookableItems(orgId: string, opts: { patientOnly?: boolean } = {}): Promise<PriceItem[]> {
+export async function listBookableItems(orgId: string, opts: { patientOnly?: boolean } = {}): Promise<CatalogItem[]> {
   const rows = (await getSql()`
-    SELECT i.* FROM price_list_items i
+    SELECT i.* FROM catalog_items i
     WHERE i.organization_id = ${orgId} AND i.active AND i.kind IN ('consulta', 'tratamiento')
       AND (i.patient_bookable OR NOT ${opts.patientOnly ?? false})
     ORDER BY i.kind, lower(i.name)`) as unknown as Row[];
@@ -194,7 +194,7 @@ export async function listBookableItems(orgId: string, opts: { patientOnly?: boo
 
 /**
  * Mantiene el catálogo al día cuando se usan las herramientas históricas (`setProviderFee`,
- * `addProviderPrice`): crea o actualiza el ítem del profesional con ese nombre.
+ * `addProviderCatalogItem`): crea o actualiza el ítem del profesional con ese nombre.
  */
 export async function upsertProviderCatalogPrice(
   orgId: string,
@@ -205,12 +205,12 @@ export async function upsertProviderCatalogPrice(
   who: BillingWho = { id: "system", name: "Sistema", source: "manual" },
 ): Promise<void> {
   const [cur] = (await getSql()`
-    SELECT i.*, NULL::text AS provider_name FROM price_list_items i
+    SELECT i.*, NULL::text AS provider_name FROM catalog_items i
     WHERE i.organization_id = ${orgId} AND i.provider_id = ${providerId} AND lower(i.name) = lower(${name})`) as unknown as Row[];
   if (cur) {
     const item = toItem(cur);
-    await updatePriceItem(orgId, item, { name: item.name, amount, active: true, stockItemId: item.stockItemId }, who);
+    await updateCatalogItem(orgId, item, { name: item.name, amount, active: true, stockItemId: item.stockItemId }, who);
   } else {
-    await createPriceItem(orgId, { kind, name, amount, providerId, stockItemId: null }, who);
+    await createCatalogItem(orgId, { kind, name, amount, providerId, stockItemId: null }, who);
   }
 }

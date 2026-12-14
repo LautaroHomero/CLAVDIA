@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BTN, BTN_DARK } from "./system-shared";
-import { send } from "./precios-view";
+import { send } from "./catalog-view";
 import { BIG, Field, Row, Section, Segmented, Switch } from "./page-ui";
 import { Pill } from "./ui";
 
