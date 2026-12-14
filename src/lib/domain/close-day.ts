@@ -11,7 +11,7 @@ export async function closeDay(
 ): Promise<{ ok: true; report: DayReport } | { ok: false; error: string }> {
   if (actor?.role !== "recepcion") return { ok: false, error: "El cierre del día lo hace recepción." };
   const orgId = actor.activeOrg?.id;
-  if (!orgId) return { ok: false, error: "Sin organización activa." };
+  if (!orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
   const day = date?.trim() || todayIso();
   const report = await buildDayReport(orgId, day);
   await saveDailyReport(orgId, day, "", actor.name, report);

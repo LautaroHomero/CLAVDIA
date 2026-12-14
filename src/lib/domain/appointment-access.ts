@@ -7,6 +7,7 @@
 import { createChangeRequest, getProvider, getProviderSettings, getSlot, listChangeRequests } from "@/lib/db/repo";
 import { minutesUntil } from "@/lib/domain/clock";
 import type { Actor, Appointment, AppointmentChangeRequest } from "@/lib/domain/types";
+import { msg } from "@/lib/domain/messages";
 
 export type Access = { ok: true } | { ok: false; status: number; error: string };
 
@@ -33,7 +34,7 @@ export async function checkAppointmentAccess(actor: Actor, appt: Appointment): P
     }
   }
   if (appt.status !== "scheduled") {
-    return { ok: false, status: 409, error: `El turno está ${appt.status}.` };
+    return { ok: false, status: 409, error: msg.appointmentNotPending(appt.status) };
   }
   // Un turno que ya empezó no se cancela ni se mueve: se cierra (atendido / ausente).
   if (minutesUntil(appt.start) <= 0) {

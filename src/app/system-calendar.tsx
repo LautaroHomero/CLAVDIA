@@ -40,6 +40,12 @@ const mondayOf = (s: string) => addDays(s, -((parse(s).getDay() + 6) % 7));
 const AXIS_START = 8 * 60, AXIS_END = 20 * 60;
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const fromMin = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+/** Hora local del navegador, "HH:MM". */
+function hmNow(): string {
+  const n = new Date();
+  return `${String(n.getHours()).padStart(2, "0")}:${String(n.getMinutes()).padStart(2, "0")}`;
+}
+
 function withAxis(real: string[]): string[] {
   const set = new Set(real);
   for (let m = AXIS_START; m < AXIS_END; m += 30) set.add(fromMin(m));
@@ -105,8 +111,8 @@ export function MonthCalendar({
   const [view, setView] = useState<"week" | "day" | "month">(() => (typeof window !== "undefined" && window.innerWidth < 768 ? "day" : "week"));
   const [date, setDate] = useState(today);
   const [grid, setGrid] = useState<GridResp | null>(null);
-  const [day, setDay] = useState<DayResp | null>(null);
-  const [week, setWeek] = useState<Record<string, DayResp>>({});
+  const [rawDay, setDay] = useState<DayResp | null>(null);
+  const [rawWeek, setWeek] = useState<Record<string, DayResp>>({});
   const [wprov, setWprov] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const [slot, setSlot] = useState<FreeSlot | null>(null);
@@ -115,6 +121,38 @@ export function MonthCalendar({
   const [toast, setToast] = useState("");
 
   const refresh = () => setNonce((n) => n + 1);
+
+  // Los horarios libres se cargan una vez; con la pantalla abierta, los que van pasando
+  // se dejan de ofrecer (si no, se podía tocar un hueco de las 15:00 a las 15:20 y el
+  // servidor lo rechazaba). Al volver a la pestaña se recarga todo.
+  const [nowHm, setNowHm] = useState(hmNow);
+  useEffect(() => {
+    const tick = setInterval(() => setNowHm(hmNow()), 30_000);
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      setNowHm(hmNow());
+      refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(tick);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+  const isPast = (k: string, t: string) => k < today || (k === today && t < nowHm);
+  const day = useMemo(
+    () => rawDay && { ...rawDay, freeSlots: rawDay.freeSlots.filter((s) => !isPast(date, s.time)) },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rawDay, date, today, nowHm],
+  );
+  const week = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(rawWeek).map(([k, d]) => [k, { ...d, freeSlots: d.freeSlots.filter((s) => !isPast(k, s.time)) }]),
+      ) as Record<string, DayResp>,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rawWeek, today, nowHm],
+  );
   const notify = (msg: string) => {
     onDone(msg);
     setToast(msg);
@@ -256,11 +294,7 @@ export function MonthCalendar({
     setMoving(null);
     setApptId(null);
     setToast("");
-    const nowHm = (() => {
-      const n = new Date();
-      return `${pad(n.getHours())}:${pad(n.getMinutes())}`;
-    })();
-    const notPast = (k: string, t: string) => k > today || (k === today && t >= nowHm);
+    const notPast = (k: string, t: string) => !isPast(k, t);
     // Primero lo que ya está cargado en pantalla.
     if (view === "day" && day) {
       const s = [...day.freeSlots].sort((a, b) => a.time.localeCompare(b.time)).find((x) => notPast(date, x.time));
@@ -312,7 +346,10 @@ export function MonthCalendar({
     const who = moving.patientName;
     setMoving(null);
     setApptId(null);
-    if (!r.ok || !d.ok) return setToast(d.error ?? "No se pudo reprogramar.");
+    if (!r.ok || !d.ok) {
+      refresh();
+      return setToast(d.error ?? "No se pudo reprogramar.");
+    }
     notify(d.pending ? d.message ?? "Pedido enviado a revisión." : `Turno de ${who} movido a ${dayShort(k)} · ${s.time}.`);
   }
 
@@ -611,6 +648,8 @@ export function MonthCalendar({
           <NewAppointment
             date={date}
             slot={slot}
+            past={isPast(date, slot.time)}
+            onStale={refresh}
             onClose={() => setSlot(null)}
             onDone={(m) => {
               setSlot(null);
@@ -722,11 +761,17 @@ const ars = (n: number) => `$${n.toLocaleString("es-AR")}`;
 function NewAppointment({
   date,
   slot,
+  past,
+  onStale,
   onClose,
   onDone,
 }: {
   date: string;
   slot: FreeSlot;
+  /** El horario elegido ya pasó mientras el panel estaba abierto. */
+  past: boolean;
+  /** La agenda en pantalla quedó vieja (el horario se ocupó o pasó): recargarla. */
+  onStale: () => void;
   onClose: () => void;
   onDone: (msg: string) => void;
 }) {
@@ -778,7 +823,12 @@ function NewAppointment({
         }),
       });
       const d = await r.json();
-      if (!r.ok || !d.ok) return setError(d.error ?? "No se pudo agendar.");
+      if (!r.ok || !d.ok) {
+        setError(d.error ?? "No se pudo agendar.");
+        // 409/404: alguien más lo tomó o ya pasó; la grilla se pone al día.
+        if (r.status === 409 || r.status === 404 || r.status === 400) onStale();
+        return;
+      }
       onDone(`Turno agendado: ${dayShort(date)} · ${slot.time} · ${patient.fullName}. Klavdia le confirma por WhatsApp.`);
     } catch {
       setError("No se pudo agendar. Revisá la conexión.");
@@ -840,8 +890,13 @@ function NewAppointment({
         />
       </div>
       <span className="flex-1" />
-      <button className={`${BTN_DARK} h-11 text-[14px]`} disabled={busy || !patient} onClick={book}>
-        {patient ? `Agendar ${WD_SHORT[(parse(date).getDay() + 6) % 7]} ${parse(date).getDate()} · ${slot.time}` : "Elegí un paciente"}
+      {past && (
+        <p role="alert" className="rounded-md border border-[#c0392b]/40 px-2.5 py-2 text-[12px] text-[#c0392b]">
+          Ese horario ya pasó. Tocá otro hueco libre en la grilla.
+        </p>
+      )}
+      <button className={`${BTN_DARK} h-11 text-[14px]`} disabled={busy || !patient || past} onClick={book}>
+        {past ? "Horario vencido" : patient ? `Agendar ${WD_SHORT[(parse(date).getDay() + 6) % 7]} ${parse(date).getDate()} · ${slot.time}` : "Elegí un paciente"}
       </button>
       <p className="-mt-2 text-center text-[11px] text-muted">Klavdia le confirma al paciente por WhatsApp.</p>
       {error && (

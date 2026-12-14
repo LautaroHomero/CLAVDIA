@@ -33,7 +33,7 @@ function groupByDate<T>(rows: { date: string; item: T }[]): { date: string; labe
  */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 
   const upcoming = (a: Appointment) => a.start.slice(0, 10) >= todayIso() && a.status !== "cancelled";
 

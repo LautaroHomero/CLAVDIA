@@ -6,7 +6,7 @@ import { actorFromRequest } from "@/lib/auth/actor";
 /** Pending human-in-the-loop requests, scoped to the caller's role and org. */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 
   const pending =
     actor.role === "paciente"
@@ -29,7 +29,7 @@ interface DecisionBody {
 /** Resume a suspended workflow with a human decision (used by the web UI). */
 export async function POST(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 
   const body = (await req.json()) as DecisionBody;
   if (!body?.token) {

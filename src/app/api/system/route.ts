@@ -38,7 +38,7 @@ function groupByDate<T>(rows: { date: string; item: T }[]): { date: string; labe
  */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 
   if (actor.role === "paciente" && actor.patientId) {
     const p = await getPatient(actor.patientId);

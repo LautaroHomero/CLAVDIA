@@ -20,7 +20,7 @@ async function scopeProvider(
   requested: string | null,
 ): Promise<string | undefined | { error: string }> {
   const orgId = actor.activeOrg?.id;
-  if (!orgId) return { error: "Sin organización activa." };
+  if (!orgId) return { error: "Elegí un consultorio para seguir." };
   if (actor.role === "medico") return actor.activeOrg?.providerId;
   if (!requested || requested === "all") return undefined;
   const providers = await listProviders(orgId);
@@ -42,12 +42,12 @@ function eachDay(from: string, to: string): string[] {
 
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   if (actor.role === "paciente") {
     return Response.json({ error: "Solo personal del consultorio." }, { status: 403 });
   }
   const orgId = actor.activeOrg?.id;
-  if (!orgId) return Response.json({ error: "Sin organización activa." }, { status: 400 });
+  if (!orgId) return Response.json({ error: "Elegí un consultorio para seguir." }, { status: 400 });
 
   await closeStaleAppointments();
   const url = new URL(req.url);

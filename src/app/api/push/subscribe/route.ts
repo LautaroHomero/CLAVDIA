@@ -5,14 +5,14 @@ import { pushConfigured } from "@/lib/notify/push";
 /** ¿Está configurado el push en el servidor y cuántos dispositivos tiene esta persona? */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   return Response.json({ configured: pushConfigured(), devices: await countPushSubscriptionsForUser(actor.userId) });
 }
 
 /** Registra este dispositivo (la `PushSubscription` del navegador) para recibir avisos. */
 export async function POST(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const body = (await req.json().catch(() => ({}))) as {
     endpoint?: unknown;
     keys?: { p256dh?: unknown; auth?: unknown };
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
 
 export async function DELETE(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const { endpoint } = (await req.json().catch(() => ({}))) as { endpoint?: string };
   if (typeof endpoint === "string") await deletePushSubscription(endpoint, actor.userId);
   return Response.json({ ok: true });

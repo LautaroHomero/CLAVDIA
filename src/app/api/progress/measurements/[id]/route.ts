@@ -6,7 +6,7 @@ import { canManagePhoto } from "@/lib/domain/progress";
 
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const { id } = await ctx.params;
   const owner = await getMeasurementOwner(id);
   if (!owner || !canManagePhoto(actor, owner)) return Response.json({ error: "Medida no encontrada." }, { status: 404 });

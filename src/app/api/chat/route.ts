@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   if (!aiEnabled()) return Response.json({ error: "El asistente no está habilitado." }, { status: 404 });
   const actor = await actorFromRequest(req);
   if (!actor) {
-    return Response.json({ error: "No autenticado." }, { status: 401 });
+    return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   }
 
   const { messages }: { messages: UIMessage[] } = await req.json();

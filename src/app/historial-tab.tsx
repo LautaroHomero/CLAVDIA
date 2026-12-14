@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { usePoll } from "./assistant/panels";
+import { errorText } from "@/lib/domain/messages";
 
 type Visit = { id: string; date: string; time: string; reason: string; status: string; professional: string; organization: string };
 type Data = {
@@ -106,7 +107,7 @@ function SharingSection() {
       if (!r.ok) throw new Error((await r.json()).error ?? "No se pudo guardar.");
       reload();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(null);
     }

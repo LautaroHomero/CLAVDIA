@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { RescheduleSheet } from "./booking-ui";
+import { notStarted, RescheduleSheet, useNowIso } from "./booking-ui";
 
 // Shared primitives for the "Sistema" view (list, month calendar, patients).
 
@@ -131,8 +131,10 @@ export function SlotPicker({
     };
   }, [organizationId, providerId, date]);
 
+  // Los que pasaron mientras la pantalla estaba abierta no se ofrecen.
+  const now = useNowIso();
   const byDay = new Map<string, Slot[]>();
-  for (const s of slots ?? []) {
+  for (const s of notStarted(slots ?? [], now)) {
     const k = s.start.slice(0, 10);
     if (!byDay.has(k)) byDay.set(k, []);
     byDay.get(k)!.push(s);

@@ -10,6 +10,7 @@ import { usePoll } from "./assistant/panels";
 import { Segmented, Switch } from "./page-ui";
 import { BTN, BTN_DARK, FIELD, localToday } from "./system-shared";
 import { SECTION_TITLE } from "./ui";
+import { errorText } from "@/lib/domain/messages";
 
 /* Evolución con fotos (médico): seguimientos por tratamiento, antes/después, línea de tiempo y comparador. */
 
@@ -391,7 +392,7 @@ function ShareDialog({
       setUrl(d.share.url);
       onCreated();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -643,7 +644,7 @@ function MeasureDialog({ photo, onClose, onSaved }: { photo: Photo; onClose: () 
       if (!r.ok || !d.ok) throw new Error(d.error ?? "No se pudo guardar la medida.");
       onSaved();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -880,7 +881,7 @@ function AddPhoto({
       baseCount.current = photos.length;
       setQr({ url: d.url, image: await QRCode.toDataURL(d.url, { margin: 1, width: 260 }) });
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -924,7 +925,7 @@ function AddPhoto({
       if (!c.ok || !cd.ok) throw new Error(cd.error ?? "No se pudo confirmar la foto.");
       onSaved();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

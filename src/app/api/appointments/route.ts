@@ -40,7 +40,7 @@ async function resolvePatientOrgId(actor: Actor, requested?: string): Promise<st
 /** Manual booking (patient self-service, or reception / doctor for a patient). */
 export async function POST(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ ok: false, error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ ok: false, error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 
   const body = (await req.json()) as BookBody;
   const slotId = body.slotId?.trim();
@@ -75,7 +75,7 @@ export async function POST(req: Request) {
   } else {
     organizationId = actor.activeOrg?.id ?? "";
     if (!organizationId) {
-      return Response.json({ ok: false, error: "Sin organización activa." }, { status: 400 });
+      return Response.json({ ok: false, error: "Elegí un consultorio para seguir." }, { status: 400 });
     }
     patientId = body.patientId?.trim() ?? "";
     if (!patientId || !(await getPatient(patientId))) {

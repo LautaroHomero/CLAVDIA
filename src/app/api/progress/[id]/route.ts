@@ -14,7 +14,7 @@ type Ctx = { params: Promise<{ id: string }> };
  */
 export async function GET(req: Request, ctx: Ctx) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const { id } = await ctx.params;
   const owner = await getPhotoOwner(id);
   // 404 también cuando no tiene permiso: no se revela qué fotos existen.
@@ -37,7 +37,7 @@ export async function GET(req: Request, ctx: Ctx) {
 /** Edita metadatos: tratamiento, zona, ángulo, momento, fechas, nota y si el paciente la ve. */
 export async function PATCH(req: Request, ctx: Ctx) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const { id } = await ctx.params;
   const owner = await getPhotoOwner(id);
   if (!owner || !canManagePhoto(actor, owner)) return Response.json({ error: "Foto no encontrada." }, { status: 404 });
@@ -65,7 +65,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
 
 export async function DELETE(req: Request, ctx: Ctx) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   const { id } = await ctx.params;
   const owner = await getPhotoOwner(id);
   if (!owner || !canManagePhoto(actor, owner)) return Response.json({ error: "Foto no encontrada." }, { status: 404 });

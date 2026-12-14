@@ -10,6 +10,30 @@ import { BTN_PRIMARY } from "./ui";
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const hhmm = (start: string) => start.slice(11, 16);
 
+/** Ahora en hora local del navegador, "YYYY-MM-DDTHH:MM" (mismo formato naive que los slots). */
+function localNowIso(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/**
+ * "Ahora" que se actualiza solo (cada 30 s). Los horarios se cargan una vez y la pantalla
+ * puede quedar abierta: con esto se dejan de ofrecer los que ya pasaron.
+ */
+export function useNowIso(): string {
+  const [now, setNow] = useState(localNowIso);
+  useEffect(() => {
+    const t = setInterval(() => setNow(localNowIso()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+
+/** Solo los horarios que todavía no empezaron. */
+export const notStarted = <T extends { start: string }>(slots: T[], nowIso: string) =>
+  slots.filter((s) => s.start.slice(0, 16) >= nowIso);
+
 export function dayParts(date: string): { wd: string; n: number; mo: string } {
   const d = new Date(`${date.slice(0, 10)}T12:00:00`);
   return {
@@ -69,9 +93,14 @@ export function TimeChips<T extends { slotId: string; start: string }>({
   onPick: (s: T) => void;
   disabled?: boolean;
 }) {
+  const now = useNowIso();
+  const open = notStarted(slots, now);
+  if (slots.length > 0 && open.length === 0) {
+    return <p className="text-[13px] text-neutral-500">Ya no quedan horarios este día. Elegí otro.</p>;
+  }
   return (
     <div className="flex flex-wrap gap-2" role="group" aria-label="Horarios">
-      {slots.map((s) => (
+      {open.map((s) => (
         <button
           key={s.slotId}
           disabled={disabled}

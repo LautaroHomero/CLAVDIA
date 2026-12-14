@@ -33,7 +33,7 @@ const norm = (s: string) =>
  */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
   if (actor.role !== "paciente") {
     return Response.json({ error: "La búsqueda es para pacientes; el personal usa la agenda." }, { status: 403 });
   }
@@ -44,7 +44,7 @@ export async function GET(req: Request) {
   const city = norm(q.get("city") ?? "");
   const date = q.get("date") ?? undefined;
   if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return Response.json({ error: "Fecha inválida (YYYY-MM-DD)." }, { status: 400 });
+    return Response.json({ error: "La fecha no es válida." }, { status: 400 });
   }
 
   if (q.get("mine") === "1") {

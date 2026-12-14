@@ -6,7 +6,7 @@ import { PATIENT_BOOKING_OFF_MESSAGE, effectivePatientBooking, patientCanBook } 
 /** Open slots for the manual booking / reschedule pickers. */
 export async function GET(req: Request) {
   const actor = await actorFromRequest(req);
-  if (!actor) return Response.json({ error: "No autenticado." }, { status: 401 });
+  if (!actor) return Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 });
 
   const url = new URL(req.url);
   const requestedOrg = url.searchParams.get("organizationId") ?? undefined;
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
     if (!orgId) return Response.json({ error: "Indicá el consultorio." }, { status: 400 });
   } else {
     orgId = actor.activeOrg?.id;
-    if (!orgId) return Response.json({ error: "Sin organización activa." }, { status: 400 });
+    if (!orgId) return Response.json({ error: "Elegí un consultorio para seguir." }, { status: 400 });
     if (actor.role === "medico" && actor.activeOrg?.providerId) providerId = actor.activeOrg.providerId;
   }
 

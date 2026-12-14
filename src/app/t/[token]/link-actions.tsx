@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { Intake } from "@/lib/db/journey-repo";
 import type { LinkView } from "@/lib/domain/patient-journey";
+import { errorText } from "@/lib/domain/messages";
 
 const CARD = "flex flex-col gap-1 rounded-2xl bg-surface p-[18px] shadow-sm";
 const PRIMARY =
@@ -43,7 +44,7 @@ export function LinkActions({ token, view }: { token: string; view: LinkView }) 
       setDone(j.message);
       setForm(false);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { GuidedCamera } from "@/app/guided-camera";
 import { prepareImages, putToBucket } from "@/app/progress-client";
 import { ANGLE_LABEL, STAGE_LABEL, type Angle, type Stage } from "@/lib/progress-labels";
+import { errorText } from "@/lib/domain/messages";
 
 const PRIMARY = "w-full rounded-md border border-accent bg-accent px-4 py-3 text-[15px] font-medium text-bg disabled:opacity-40 light:rounded-full";
 const GHOST = "w-full rounded-md border border-neutral-800 px-4 py-3 text-[15px] text-neutral-300 disabled:opacity-40 light:rounded-full";
@@ -36,7 +37,7 @@ export function PhotoCapture({ token, treatment, angle, stage, hasRef }: { token
       setSent((n) => n + 1);
       setShot(null);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

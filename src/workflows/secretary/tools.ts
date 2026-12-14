@@ -82,6 +82,7 @@ import { consumeApproval } from "@/lib/approvals/registry";
 import { sendPushToPatient } from "@/lib/notify/push";
 import type { Actor, OrgRef, Role } from "@/lib/domain/types";
 import { requestHuman } from "./request-human";
+import { msg as errMsg } from "@/lib/domain/messages";
 
 const ars = (n: number) => `$${n.toLocaleString("es-AR")}`;
 
@@ -109,7 +110,7 @@ async function resolveProviderId(ctx: ToolCtx, ref?: string): Promise<string | {
   const actor = actorOf(ctx);
   if (actor?.role === "medico" && actor.activeOrg?.providerId) return actor.activeOrg.providerId;
   const orgId = staffOrgId(ctx);
-  if (!orgId) return { error: "Sin organización activa." };
+  if (!orgId) return { error: "Elegí un consultorio para seguir." };
   if (!ref) return { error: "Indicá de qué profesional se trata (nombre o especialidad)." };
   if (ref.startsWith("prov_") && (await getProvider(ref))?.organizationId === orgId) return ref;
   const n = ref.trim().toLowerCase();
@@ -200,7 +201,7 @@ async function clinicInfoStep({ organization }: { organization?: string }, ctx: 
   } else {
     orgId = staffOrgId(ctx);
   }
-  if (!orgId) return { ok: false, error: "Sin organización." };
+  if (!orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
   const [org, providers] = await Promise.all([getOrganization(orgId), listProviders(orgId, { activeOnly: true })]);
   return {
     ok: true,
@@ -239,7 +240,7 @@ async function registerPatientStep(
 ) {
   "use step";
   const orgId = staffOrgId(ctx);
-  if (!orgId) return { ok: false, error: "Sin organización activa." };
+  if (!orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
   const orgName = actorOf(ctx)?.activeOrg?.name ?? "este consultorio";
 
   const result = await resolveOrCreatePatient(
@@ -305,7 +306,7 @@ async function registerProfessional(
     return { ok: false, error: "Solo la secretaría administrativa (o quien fundó el consultorio) puede dar de alta al equipo." };
   }
   const orgId = staffOrgId(ctx);
-  if (!orgId) return { ok: false, error: "Sin organización activa." };
+  if (!orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
   if (!dni?.trim()) return { ok: false, error: "Indicá el DNI de la persona." };
   const kind = role === "recepcion" ? "recepcion" : "medico";
   const existing = await getUserByDni(dni);
@@ -403,7 +404,7 @@ async function registerProfessional(
 async function findPatientStep({ query }: { query: string }, ctx: ToolCtx) {
   "use step";
   const orgId = staffOrgId(ctx);
-  if (!orgId) return { ok: false, error: "Sin organización activa." };
+  if (!orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
   const matches = await searchPatients(orgId, query);
   const result = {
     count: matches.length,
@@ -449,7 +450,7 @@ async function availableSlotsStep(
     orgId = r.id;
     if (!(await patientCanBook(orgId))) return { ok: false, error: PATIENT_BOOKING_OFF_MESSAGE };
   } else orgId = staffOrgId(ctx);
-  if (!orgId) return { ok: false, error: "Sin organización." };
+  if (!orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
 
   const [slotsAllRaw, org] = await Promise.all([listOpenSlots(orgId, { date, providerId }), getOrganization(orgId)]);
   const slotsAll: typeof slotsAllRaw = [];
@@ -482,7 +483,7 @@ async function availableSlotsStep(
 async function myAgendaStep({ date }: { date?: string }, ctx: ToolCtx) {
   "use step";
   const orgId = staffOrgId(ctx);
-  if (!orgId) return { ok: false, error: "Sin organización activa." };
+  if (!orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
   const providerId = staffProviderId(ctx);
   const [appts, prov] = await Promise.all([
     listAppointments(orgId, { providerId, date }),
@@ -564,10 +565,10 @@ async function scheduleAppointmentStep(
     if ("error" in r) return { ok: false, error: r.error };
     orgId = r.id;
   } else orgId = staffOrgId(ctx);
-  if (!orgId) return { ok: false, error: "Sin organización." };
+  if (!orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
   const slot = await getSlot(slotId);
   if (!slot || (await getProvider(slot.providerId))?.organizationId !== orgId) {
-    return { ok: false, error: `El horario ${slotId} no existe en ese consultorio.` };
+    return { ok: false, error: errMsg.slotMissing };
   }
   if (actor?.role === "medico" && actor.activeOrg?.providerId && slot.providerId !== actor.activeOrg.providerId) {
     return { ok: false, error: "Ese horario no es de tu agenda." };
@@ -580,7 +581,7 @@ async function scheduleAppointmentStep(
   if (!resolved.ok) return resolved;
 
   const pid = scopePatientId(ctx, patientId);
-  if (!(await getPatient(pid))) return { ok: false, error: `Paciente ${pid} no existe.` };
+  if (!(await getPatient(pid))) return { ok: false, error: errMsg.patientMissing };
   if (!(await patientInOrg(pid, orgId))) {
     if (actor?.role === "paciente") await joinPatientOrg(pid, orgId);
     else return { ok: false, error: "Ese paciente no está registrado en este consultorio." };
@@ -609,9 +610,9 @@ async function scheduleAppointmentStep(
 async function cancelAppointmentStep({ appointmentId }: { appointmentId: string; reason: string }, ctx: ToolCtx) {
   "use step";
   const actor = actorOf(ctx);
-  if (!actor) return { ok: false, error: "Sin sesión." };
+  if (!actor) return { ok: false, error: "Tu sesión se cerró. Volvé a entrar." };
   const existing = await getAppointment(appointmentId);
-  if (!existing) return { ok: false, error: `El turno ${appointmentId} no existe.` };
+  if (!existing) return { ok: false, error: errMsg.appointmentMissing };
   // Mismas reglas que la pantalla (dueño, consultorio, agenda del médico, «solo recepción», ya empezó).
   const access = await checkAppointmentAccess(actor, existing);
   if (!access.ok) return { ok: false, error: access.error };
@@ -636,9 +637,9 @@ async function rescheduleAppointmentStep(
 ) {
   "use step";
   const actor = actorOf(ctx);
-  if (!actor) return { ok: false, error: "Sin sesión." };
+  if (!actor) return { ok: false, error: "Tu sesión se cerró. Volvé a entrar." };
   const existing = await getAppointment(appointmentId);
-  if (!existing) return { ok: false, error: `El turno ${appointmentId} no existe.` };
+  if (!existing) return { ok: false, error: errMsg.appointmentMissing };
   const access = await checkAppointmentAccess(actor, existing);
   if (!access.ok) return { ok: false, error: access.error };
   const target = await checkRescheduleTarget(existing, newSlotId);
@@ -671,8 +672,8 @@ async function prescriptionRenewalStep(
   "use step";
   const actor = actorOf(ctx);
   const orgId = staffOrgId(ctx);
-  if (!actor || !orgId) return { ok: false, error: "Sin organización activa." };
-  if (!(await getPatient(patientId))) return { ok: false, error: `Paciente ${patientId} no existe.` };
+  if (!actor || !orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
+  if (!(await getPatient(patientId))) return { ok: false, error: errMsg.patientMissing };
   if (!(await patientInOrg(patientId, orgId))) return { ok: false, error: "Ese paciente no está en este consultorio." };
   // Una receta es una decisión clínica: la firma el/la profesional. Si la pide otro rol, el servidor
   // exige una aprobación real (resuelta en el panel por un médico), no el nombre que diga el modelo.
@@ -717,8 +718,8 @@ async function sendPatientMessageStep(
 ) {
   "use step";
   const orgId = staffOrgId(ctx);
-  if (!orgId) return { ok: false, error: "Sin organización activa." };
-  if (!(await getPatient(patientId))) return { ok: false, error: `Paciente ${patientId} no existe.` };
+  if (!orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
+  if (!(await getPatient(patientId))) return { ok: false, error: errMsg.patientMissing };
   if (!(await patientInOrg(patientId, orgId))) return { ok: false, error: "Ese paciente no está en este consultorio." };
   const msg = await recordPatientMessage(orgId, patientId, message);
   return { ok: true, messageId: msg.id, sentAt: msg.sentAt };
@@ -734,7 +735,7 @@ async function refundInvoiceStep(
   "use step";
   const actor = actorOf(ctx);
   const inv = await getInvoice(invoiceId);
-  if (!actor || !inv) return { ok: false, error: `La factura ${invoiceId} no existe.` };
+  if (!actor || !inv) return { ok: false, error: errMsg.invoiceMissing };
   if (staffOrgId(ctx) !== inv.organizationId) {
     return { ok: false, error: "Esa factura es de otro consultorio." };
   }
@@ -783,7 +784,7 @@ async function listCatalogStep({ provider }: { provider?: string }, ctx: ToolCtx
 async function checkStockStep({ query }: { query?: string }, ctx: ToolCtx) {
   "use step";
   const actor = actorOf(ctx);
-  if (!actor) return { ok: false, error: "Sin sesión." };
+  if (!actor) return { ok: false, error: "Tu sesión se cerró. Volvé a entrar." };
   if (query?.trim()) {
     const r = await findStockItems(actor, query);
     if (!r.ok) return { ok: false, error: r.error };
@@ -816,7 +817,7 @@ async function addStockStep(
 ) {
   "use step";
   const actor = actorOf(ctx);
-  if (!actor) return { ok: false, error: "Sin sesión." };
+  if (!actor) return { ok: false, error: "Tu sesión se cerró. Volvé a entrar." };
   const r = await addStockLot(actor, v, "agent");
   return r.ok ? { ok: true, producto: r.item, disponible: r.available } : { ok: false, error: r.error };
 }
@@ -827,7 +828,7 @@ async function removeStockStep(
 ) {
   "use step";
   const actor = actorOf(ctx);
-  if (!actor) return { ok: false, error: "Sin sesión." };
+  if (!actor) return { ok: false, error: "Tu sesión se cerró. Volvé a entrar." };
   const r = await removeStockFefo(actor, v, "agent");
   return r.ok
     ? { ok: true, producto: r.item, descontado: r.taken, faltante: r.shortfall, disponible: r.available, stockBajo: r.low }
@@ -960,7 +961,7 @@ async function addCatalogItemStep(
 async function markNoShowStep({ appointmentId }: { appointmentId: string }, ctx: ToolCtx) {
   "use step";
   const apt = await getAppointment(appointmentId);
-  if (!apt) return { ok: false, error: `El turno ${appointmentId} no existe.` };
+  if (!apt) return { ok: false, error: errMsg.appointmentMissing };
   if (staffOrgId(ctx) !== apt.organizationId) return { ok: false, error: "Ese turno es de otro consultorio." };
   if (actorOf(ctx)?.role === "medico" && staffProviderId(ctx) && apt.providerId !== staffProviderId(ctx)) {
     return { ok: false, error: "Ese turno no es de tu agenda." };
@@ -972,7 +973,7 @@ async function markNoShowStep({ appointmentId }: { appointmentId: string }, ctx:
 async function markAttendedStep({ appointmentId }: { appointmentId: string }, ctx: ToolCtx) {
   "use step";
   const apt = await getAppointment(appointmentId);
-  if (!apt) return { ok: false, error: `El turno ${appointmentId} no existe.` };
+  if (!apt) return { ok: false, error: errMsg.appointmentMissing };
   const actor = actorOf(ctx);
   if (actor?.role !== "paciente" && staffOrgId(ctx) !== apt.organizationId) {
     return { ok: false, error: "Ese turno es de otro consultorio." };
@@ -1021,7 +1022,7 @@ function reportSummary(r: DayReport): Record<string, unknown> {
 async function dailyReportStep({ date, provider }: { date?: string; provider?: string }, ctx: ToolCtx) {
   "use step";
   const orgId = staffOrgId(ctx);
-  if (!orgId) return { ok: false, error: "Sin organización activa." };
+  if (!orgId) return { ok: false, error: "Elegí un consultorio para seguir." };
   const day = date?.trim() || todayIso();
   const actor = actorOf(ctx);
   let providerId: string | undefined;

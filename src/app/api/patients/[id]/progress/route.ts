@@ -10,7 +10,7 @@ export const maxDuration = 30;
 
 async function authorize(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const actor = await actorFromRequest(req);
-  if (!actor) return { error: Response.json({ error: "No autenticado." }, { status: 401 }) };
+  if (!actor) return { error: Response.json({ error: "Tu sesión se cerró. Volvé a entrar." }, { status: 401 }) };
   const org = actor.activeOrg;
   if (actor.role !== "medico" || !org?.providerId) {
     return { error: Response.json({ error: "Las fotos de evolución son solo para el/la profesional." }, { status: 403 }) };

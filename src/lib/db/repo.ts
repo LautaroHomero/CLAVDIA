@@ -26,6 +26,7 @@ import type {
   User,
 } from "@/lib/domain/types";
 import { todayIso, STALE_APPOINTMENT_MINUTES, demoHalfHourFloor, realNowIso, shiftIso } from "@/lib/domain/clock";
+import { msg, whenLabel } from "@/lib/domain/messages";
 import { catalogPriceForReason, upsertProviderCatalogPrice } from "./billing-repo";
 import { getSql } from "./connection";
 import {
@@ -1550,9 +1551,9 @@ export async function bookSlot(args: {
   const id = uid("apt");
   await sql.begin(async (tx) => {
     const [slot] = (await tx`SELECT * FROM slots WHERE id = ${args.slotId} FOR UPDATE`) as unknown as Row[];
-    if (!slot) throw new Error(`El horario ${args.slotId} no existe.`);
-    if (Boolean(slot.taken)) throw new Error(`El horario ${args.slotId} ya está ocupado.`);
-    if ((slot.start as string) < realNowIso()) throw new Error(`El horario ${args.slotId} ya pasó.`);
+    if (!slot) throw new Error(msg.slotMissing);
+    if (Boolean(slot.taken)) throw new Error(msg.slotTaken(whenLabel(slot.start as string, realNowIso().slice(0, 10))));
+    if ((slot.start as string) < realNowIso()) throw new Error(msg.slotPast(whenLabel(slot.start as string, realNowIso().slice(0, 10))));
     const slotMinutes = Number(slot.duration_minutes);
     const rest = Number(slot.break_minutes ?? 0);
     const n = slotsNeeded(args.durationMinutes, slotMinutes, rest);
@@ -1591,7 +1592,7 @@ export async function restoreCancelledAppointment(apt: Appointment): Promise<voi
 export async function cancelAppointmentById(id: string): Promise<Appointment> {
   const sql = getSql();
   const apt = await getAppointment(id);
-  if (!apt) throw new Error(`El turno ${id} no existe.`);
+  if (!apt) throw new Error(msg.appointmentMissing);
   await sql`UPDATE appointments SET status = 'cancelled' WHERE id = ${id}`;
   // Libera todos los slots que cubría el turno (una práctica larga toma varios seguidos).
   await sql`
@@ -1670,7 +1671,7 @@ export async function recordPatientMessage(
 
 export async function refundInvoice(id: string): Promise<Invoice> {
   const inv = await getInvoice(id);
-  if (!inv) throw new Error(`La factura ${id} no existe.`);
+  if (!inv) throw new Error(msg.invoiceMissing);
   await getSql()`UPDATE invoices SET status = 'refunded' WHERE id = ${id}`;
   return (await getInvoice(id))!;
 }
@@ -2041,8 +2042,8 @@ export async function providerAgenda(providerId: string, date: string): Promise<
 
 export async function startAttention(appointmentId: string): Promise<Appointment> {
   const a = await getAppointment(appointmentId);
-  if (!a) throw new Error(`El turno ${appointmentId} no existe.`);
-  if (a.status !== "scheduled") throw new Error(`El turno está ${a.status}, no se puede iniciar.`);
+  if (!a) throw new Error(msg.appointmentMissing);
+  if (a.status !== "scheduled") throw new Error(msg.appointmentNotPending(a.status));
   const clock = await getClinicClock(a.providerId, dayOf(a.start));
   await getSql()`UPDATE appointments SET status = 'in-progress', actual_start = ${clock}, started_at = COALESCE(started_at, ${new Date().toISOString()}) WHERE id = ${appointmentId}`;
   return (await getAppointment(appointmentId))!;
@@ -2064,7 +2065,7 @@ export async function finishAttention(
   actualMinutes?: number,
 ): Promise<Appointment> {
   const a = await getAppointment(appointmentId);
-  if (!a) throw new Error(`El turno ${appointmentId} no existe.`);
+  if (!a) throw new Error(msg.appointmentMissing);
   const date = dayOf(a.start);
   const startedAt = a.actualStart ?? (await getClinicClock(a.providerId, date));
   const dur = Math.max(1, Math.round(actualMinutes ?? a.durationMinutes));

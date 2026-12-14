@@ -171,6 +171,13 @@ export function Reservar({ onClose, onBooked }: { onClose: () => void; onBooked:
   );
 }
 
+/** Ahora en hora local, "YYYY-MM-DDTHH:MM": los horarios que ya pasaron con la pantalla abierta no se ofrecen. */
+function nowLocal(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 function ProviderCard({
   provider,
   onPick,
@@ -211,7 +218,7 @@ function ProviderCard({
         <Chips value={day} onChange={setDay} options={days.map((d) => ({ value: d, label: dayShort(`${d}T12:00`) }))} />
       )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
-        {(day ? (byDay.get(day) ?? []) : []).map((s) => (
+        {(day ? (byDay.get(day) ?? []) : []).filter((s) => s.start.slice(0, 16) >= nowLocal()).map((s) => (
           <Pressable
             key={s.slotId}
             onPress={() => onPick(s, itemId)}
