@@ -49,6 +49,8 @@ export interface User {
   patientId?: string;
   /** Ms epoch: las sesiones emitidas antes de este momento están revocadas. */
   sessionsValidAfter?: number;
+  /** Segundo factor activado (TOTP). */
+  mfaEnabled?: boolean;
 }
 
 /**

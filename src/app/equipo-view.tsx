@@ -97,7 +97,7 @@ export function EquipoView({
         {members && people.map((p) => <PersonRow key={p.key} person={p} isMe={p.member?.userId === me.userId} onDone={done} />)}
       </section>
       <p className="text-[12.5px] text-neutral-500">
-        Los administradores pueden sumar o dar de baja personas. Cada persona elige su PIN al entrar por primera vez.
+        Los administradores pueden sumar o dar de baja personas. Cada persona elige su contraseña al entrar por primera vez.
       </p>
       {members && providers.length === 0 && <OnboardingChecklist providers={0} />}
     </Page>
@@ -261,7 +261,7 @@ function AddProfessional({ onDone, onClose }: { onDone: (msg: string) => void; o
         <span className="text-[12px] text-neutral-500">{role === "medico" ? "Nombre con título (Dra. Laura Gómez)" : "Nombre y apellido"}</span>
         <input value={f.name} onChange={set("name")} className={FIELD} />
       </label>
-      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Email para ingresar / recuperar PIN</span><input type="email" value={f.email} onChange={set("email")} className={FIELD} /></label>
+      <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Email para ingresar / recuperar la contraseña</span><input type="email" value={f.email} onChange={set("email")} className={FIELD} /></label>
       <label className="block space-y-1.5"><span className="text-[12px] text-neutral-500">Teléfono</span><input value={f.phone} onChange={set("phone")} className={FIELD} /></label>
 
       {role === "medico" && (
@@ -291,7 +291,7 @@ function AddProfessional({ onDone, onClose }: { onDone: (msg: string) => void; o
       )}
 
       <p className="text-[12px] text-neutral-500 sm:col-span-2">
-        La persona entra con su DNI o email y “Olvidé mi PIN” para elegir su PIN.
+        La persona entra con su DNI o email y “Olvidé mi contraseña” para elegir la suya.
       </p>
       <div className="sm:col-span-2">
         <button className={`${BTN_DARK} h-10 px-4 text-[13px]`} disabled={busy || !ready} onClick={submit}>

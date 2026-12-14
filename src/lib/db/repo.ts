@@ -269,6 +269,7 @@ const toUser = (r: Row): User => ({
   role: r.role as Role,
   patientId: (r.patient_id as string) ?? undefined,
   sessionsValidAfter: r.sessions_valid_after ? new Date(r.sessions_valid_after as string).getTime() : undefined,
+  mfaEnabled: Boolean(r.totp_enabled_at),
 });
 
 export interface Membership {
@@ -362,7 +363,7 @@ export async function getUserByPatientId(patientId: string): Promise<User | unde
 
 /**
  * La cuenta de acceso del paciente copia nombre, email, teléfono y DNI de su ficha: si la ficha
- * cambia, se actualiza también, si no "Olvidé mi PIN" y el ingreso por DNI siguen usando los datos
+ * cambia, se actualiza también, si no "Olvidé mi contraseña" y el ingreso por DNI siguen usando los datos
  * viejos. Un cambio de email o teléfono anula los códigos de recuperación pendientes.
  */
 export async function syncPatientLogin(
@@ -391,25 +392,25 @@ export async function emailTakenByOther(email: string, patientId: string): Promi
 
 export async function getUserByName(
   name: string,
-): Promise<(User & { pinHash: string; pinSalt: string }) | undefined> {
+): Promise<(User & { passwordHash: string }) | undefined> {
   const target = normName(name);
   const rows = (await getSql()`SELECT * FROM users`) as unknown as Row[];
   const r = rows.find((row) => normName(row.name as string) === target);
   if (!r) return undefined;
-  return { ...toUser(r), pinHash: r.pin_hash as string, pinSalt: r.pin_salt as string };
+  return { ...toUser(r), passwordHash: r.password_hash as string };
 }
 
 /** Primary login lookup — email is the identifier for every role. */
 export async function getUserByEmail(
   email: string,
-): Promise<(User & { pinHash: string; pinSalt: string }) | undefined> {
+): Promise<(User & { passwordHash: string }) | undefined> {
   const target = normEmail(email);
   if (!target) return undefined;
   // Usa el índice users_email_unique (lower(trim(email))) en vez de traer todos los usuarios.
   const [r] = (await getSql()`
     SELECT * FROM users WHERE trim(email) <> '' AND lower(trim(email)) = ${target}`) as unknown as Row[];
   if (!r) return undefined;
-  return { ...toUser(r), pinHash: r.pin_hash as string, pinSalt: r.pin_salt as string };
+  return { ...toUser(r), passwordHash: r.password_hash as string };
 }
 
 export async function getUser(id: string): Promise<User | undefined> {
@@ -433,9 +434,8 @@ export async function createUser(args: {
   name: string;
   email: string;
   role: Role;
-  /** "" leaves the account without a usable PIN — the person sets it via recovery. */
-  pinHash: string;
-  pinSalt: string;
+  /** Omitido o "" deja la cuenta sin contraseña: la persona la elige con el código de un solo uso. */
+  passwordHash?: string;
   dni?: string;
   phone?: string;
   patientId?: string;
@@ -445,20 +445,17 @@ export async function createUser(args: {
   const dni = (args.dni ?? "").trim();
   const phone = (args.phone ?? "").trim();
   await getSql()`
-    INSERT INTO users (id, name, email, dni, phone, role, pin_hash, pin_salt, patient_id)
-    VALUES (${id}, ${args.name.trim()}, ${email}, ${dni}, ${phone}, ${args.role}, ${args.pinHash}, ${args.pinSalt}, ${args.patientId ?? null})`;
+    INSERT INTO users (id, name, email, dni, phone, role, password_hash, patient_id)
+    VALUES (${id}, ${args.name.trim()}, ${email}, ${dni}, ${phone}, ${args.role}, ${args.passwordHash ?? ""}, ${args.patientId ?? null})`;
   return { id, name: args.name.trim(), email, dni, phone, role: args.role, patientId: args.patientId };
 }
 
 const bareDni = (s: string) => s.replace(/\D/g, "");
 
-/** True when the account has a PIN set (recovery flow fills it in the first time). */
-export const hasUsablePin = (u: { pinHash?: string } | undefined): boolean => !!u?.pinHash;
-
-/** Any login (any role) whose DNI matches, plus its PIN material. */
+/** Any login (any role) whose DNI matches, plus its password hash. */
 export async function getUserByDni(
   dni: string,
-): Promise<(User & { pinHash: string; pinSalt: string }) | undefined> {
+): Promise<(User & { passwordHash: string }) | undefined> {
   const target = bareDni(dni);
   if (!target) return undefined;
   const sql = getSql();
@@ -466,17 +463,17 @@ export async function getUserByDni(
   const [r] = (await sql`
     SELECT * FROM users
     WHERE trim(dni) <> '' AND replace(replace(trim(dni), '.', ''), ' ', '') = ${target}`) as unknown as Row[];
-  if (r) return { ...toUser(r), pinHash: r.pin_hash as string, pinSalt: r.pin_salt as string };
+  if (r) return { ...toUser(r), passwordHash: r.password_hash as string };
   // Fallback for patient logins created before users.dni existed.
   const p = await getPatientByDni(dni);
   if (!p) return undefined;
   const [pr] = (await sql`SELECT * FROM users WHERE patient_id = ${p.id}`) as unknown as Row[];
-  return pr ? { ...toUser(pr), pinHash: pr.pin_hash as string, pinSalt: pr.pin_salt as string } : undefined;
+  return pr ? { ...toUser(pr), passwordHash: pr.password_hash as string } : undefined;
 }
 
 /**
  * Ensure the patient behind `patientId` has a portal login. No-op if one exists.
- * The account starts without a PIN — the patient sets it through recovery using
+ * The account starts without a password — the patient sets it through recovery using
  * the email / phone the clinic loaded.
  */
 export async function ensurePatientLogin(args: {
@@ -492,17 +489,15 @@ export async function ensurePatientLogin(args: {
     name: args.name,
     email: args.email,
     role: "paciente",
-    pinHash: "",
-    pinSalt: "",
     dni: args.dni,
     phone: args.phone,
     patientId: args.patientId,
   });
 }
 
-export async function updateUserPin(userId: string, pin: { hash: string; salt: string }): Promise<void> {
-  // Cambiar el PIN revoca todas las sesiones abiertas (una cookie robada deja de servir).
-  await getSql()`UPDATE users SET pin_hash = ${pin.hash}, pin_salt = ${pin.salt},
+export async function updateUserPassword(userId: string, passwordHash: string): Promise<void> {
+  // Cambiar la contraseña revoca todas las sesiones abiertas (una cookie robada deja de servir).
+  await getSql()`UPDATE users SET password_hash = ${passwordHash},
     sessions_valid_after = ${new Date()} WHERE id = ${userId}`;
 }
 
@@ -521,7 +516,7 @@ export async function findLogin(args: { email?: string; dni?: string }): Promise
 }
 
 // ---------------------------------------------------------------------------
-// One-time PIN-recovery codes
+// One-time password-recovery codes
 // ---------------------------------------------------------------------------
 
 export type PinResetCode = {
@@ -1067,7 +1062,7 @@ export async function providerNameTakenInOrg(orgId: string, name: string): Promi
 /**
  * Creates a professional in an org: provider + login (if new) + membership + slots.
  * A person already registered (same DNI/email) is reused and just linked to this
- * org with a fresh agenda — their existing PIN stays.
+ * org with a fresh agenda — their existing password stays.
  */
 export async function createProfessional(args: {
   organizationId: string;
@@ -1077,8 +1072,7 @@ export async function createProfessional(args: {
   phone?: string;
   specialty: string;
   roomLabel: string;
-  pinHash?: string;
-  pinSalt?: string;
+  passwordHash?: string;
   canAdmin?: boolean;
 }): Promise<{ provider: Provider; userId: string; reusedUser: boolean }> {
   const sql = getSql();
@@ -1127,9 +1121,9 @@ export async function createProfessional(args: {
 
     if (!existingUser) {
       await tx`
-        INSERT INTO users (id, name, email, dni, phone, role, pin_hash, pin_salt)
+        INSERT INTO users (id, name, email, dni, phone, role, password_hash)
         VALUES (${userId}, ${args.name.trim()}, ${normEmail(args.email)}, ${(args.dni ?? "").trim()},
-                ${(args.phone ?? "").trim()}, 'medico', ${args.pinHash ?? ""}, ${args.pinSalt ?? ""})`;
+                ${(args.phone ?? "").trim()}, 'medico', ${args.passwordHash ?? ""})`;
     }
     await tx`
       INSERT INTO memberships (user_id, organization_id, role, provider_id, can_admin)

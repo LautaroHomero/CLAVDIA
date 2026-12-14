@@ -9,8 +9,8 @@ minutos o días sin consumir recursos y sobrevive a reinicios y redeploys.
 
 Es **multi-consultorio**: cualquiera crea su organización con un wizard, y desde
 ahí carga profesionales y pacientes con **solo el DNI** si ya están en el sistema.
-Cada persona entra con **email o DNI + PIN**; el PIN nunca se reparte a mano — la
-persona lo elige la primera vez con **"Olvidé mi PIN"** (código de un solo uso al
+Cada persona entra con **email o DNI + contraseña**; la contraseña nunca se reparte a mano — la
+persona la elige la primera vez con **"Olvidé mi contraseña"** (código de un solo uso al
 email o por SMS al teléfono de su ficha). Según su rol —**profesional** (médico/a de cualquier
 especialidad, psicólogo/a…), **secretaría administrativa** o **paciente**— cambian
 sus instrucciones, sus herramientas y a qué datos puede acceder. La app tiene
@@ -39,7 +39,7 @@ Directivas del challenge (`use next`, `use workflow`, `use github`, `use readme`
 ### 2.1 Ciclo de vida de un mensaje
 
 ```
-Login ((email | DNI) + PIN)   ·   "Olvidé mi PIN" → código de un solo uso → PIN nuevo
+Login ((email | DNI) + contraseña)   ·   "Olvidé mi contraseña" → código de un solo uso → contraseña nueva
    └─► cookie de sesión firmada (HMAC)  ─►  Actor { userId, role, name, patientId?, activeOrg? { providerId?, specialty?, canAdmin } }
 
 Usuario escribe en el chat
@@ -184,13 +184,12 @@ Cambiar el comportamiento del agente = editar estos `.md`. No hay recompilar.
 
 ### 4.1 Login e identidad
 
-`/login` → **email o DNI + PIN**, para los tres roles (`identifier` en
-`POST /api/auth/login`: si tiene `@` es email, si no es DNI). El PIN es de 4
-dígitos, se guarda con `scrypt` + salt, y la sesión es una cookie `HttpOnly`
-firmada con HMAC (`AUTH_SECRET`). Si el staff pertenece a más de un consultorio y
-no eligió, el endpoint responde `{ needsOrg: true, organizations: [...] }` y la UI
-pide con cuál entrar; la cookie guarda ese `activeOrgId` (se cambia cerrando
-sesión o con el selector del encabezado, `POST /api/auth/switch-org`).
+`/login` → **email o DNI + contraseña**, para los tres roles (`identifier` en
+`POST /api/auth/login`: si tiene `@` es email, si no es DNI). La sesión es una cookie
+`HttpOnly` firmada con HMAC (`AUTH_SECRET`). **Es un solo paso**: si el staff pertenece a más de un
+consultorio, entra directo al último que usó en ese navegador (cookie `klv_last_org`, que solo guarda el id;
+el login igual verifica la membresía) o al primero, y cambia con el selector del encabezado
+(`POST /api/auth/switch-org`, que también actualiza ese recuerdo). La app móvil puede mandar `organizationId`.
 
 **La identidad se ancla en el DNI**, no en el email. Dar de alta a alguien que ya
 está en el sistema (paciente que se atiende en otro consultorio, profesional que
@@ -199,18 +198,51 @@ pedir datos. Persona nueva → nombre + email + teléfono (+ especialidad si es
 profesional). `users` guarda `dni` y `phone` además del `email`; el índice único
 por DNI ignora puntos y espacios.
 
-**El PIN no se reparte a mano.** Toda cuenta nace sin PIN (`pin_hash = ''`); la
-persona lo elige la primera vez con **"Olvidé mi PIN"**:
+**Contraseñas** ([`src/lib/auth/password.ts`](src/lib/auth/password.ts), política en
+[`password-policy.ts`](src/lib/auth/password-policy.ts); la misma regla corre en el navegador y en el
+servidor). Se manejan fichas y documentación médica, así que:
+
+- **Largo mínimo 8** (máx. 128) y se aceptan frases con espacios; en vez de "una mayúscula y un
+  símbolo" (NIST 800-63B) se rechazan las **obvias** (`clave2024!`, `qwerty…`, secuencias, repeticiones)
+  y las que llevan el **DNI, teléfono, email o nombre** de la propia persona.
+- Hash **scrypt** (N=2¹⁵, r=8, p=3, ~32 MiB) con sal, en un formato versionado
+  `scrypt$logN$r$p$sal$hash` (`users.password_hash`): se puede subir el costo sin migrar a nadie. Verificación
+  asíncrona y en tiempo constante, también cuando la cuenta no existe (no delata qué DNI están registrados).
+- Cambiar la contraseña **cierra todas las sesiones** abiertas. Hay bloqueo creciente por cuenta y por IP.
+- **Los PIN de 4 dígitos de antes ya no sirven**: la migración `0039_passwords.sql` borra sus hashes (10.000
+  combinaciones se rompen en segundos si se filtra la base). Quien tenía PIN usa "Olvidé mi contraseña".
+  Una app móvil vieja que mande `pin` recibe `426` con el aviso de actualizar.
+
+**Segundo factor (TOTP) — opcional.** Cada persona del equipo lo activa o desactiva desde Mi perfil (desactivar
+pide un código actual de la app). Un consultorio que lo quiera **obligatorio** para médicos y secretaría pone
+`MFA_REQUIRED=on`. Código de 6 dígitos de una app
+autenticadora (RFC 6238, sin dependencias: [`src/lib/auth/mfa.ts`](src/lib/auth/mfa.ts)) + 10 **códigos de
+recuperación** de un solo uso.
+
+- **Solo si lo activó**: contraseña → código. Cada código sirve **una vez** (`totp_last_step`);
+  tolera ±30 s de reloj. Los fallos de código cuentan en el **mismo bloqueo** que los de contraseña, y el contador
+  solo se reinicia cuando entró de verdad (no con solo la contraseña: si no, el código se podría adivinar sin límite).
+- **Activación forzada (solo con `MFA_REQUIRED=on`)**: si alguien del equipo no lo tiene, su sesión **no abre nada** (`hydrateActor` devuelve
+  `null`; también corta las cookies viejas) hasta que lo active: QR + código + guardar los códigos de recuperación
+  (`/api/auth/mfa/{setup,enable}`, pantalla [`mfa-setup.tsx`](src/app/mfa-setup.tsx)). Se avisa por email al activarlo.
+  En la app móvil se activa una vez desde la web.
+- El secreto TOTP se guarda **cifrado** (`DATA_ENCRYPTION_KEY`), los códigos de recuperación solo como hash.
+  Regenerar códigos (Mi perfil) pide un código actual. "Olvidé mi contraseña" **no** saltea el segundo factor.
+- **Teléfono perdido y sin códigos**: soporte corre `npm run user:reset-mfa -- <DNI|email>` (quita el factor y
+  cierra sesiones) **después de confirmar por otro canal que es la persona**. Todo queda en `audit_log`.
+- Por defecto **no es obligatorio**; `MFA_REQUIRED=on` lo exige al equipo (migración `0040_mfa.sql`).
+
+**La contraseña no se reparte a mano.** Toda cuenta nace sin contraseña (`password_hash = ''`); la
+persona la elige la primera vez con **"Olvidé mi contraseña"**:
 
 1. `POST /api/auth/pin-reset/request` — email o DNI → **código de 6 dígitos de un
    solo uso** al email de la ficha (o por SMS si se pide y hay teléfono). El
    código se guarda **hasheado** (nunca en claro), vence en 10 min, y hay
    *cooldown* de 60 s para no spamear. La respuesta HTTP es **idéntica exista o no
    la cuenta** → no sirve para enumerar emails/DNIs registrados.
-2. `POST /api/auth/pin-reset/confirm` — email/DNI + código + PIN nuevo. Máximo 5
+2. `POST /api/auth/pin-reset/confirm` — email/DNI + código + contraseña nueva (si no cumple la política se explica qué cambiar y **el código no se quema**). Máximo 5
    intentos y el código se quema. **Paciente** → queda logueado en el acto (probó
-   que controla el canal). **Staff** → se le pide iniciar sesión (puede tener que
-   elegir consultorio).
+   que controla el canal). **Staff** → se le pide iniciar sesión.
 
 El envío sale por [`src/lib/notify`](src/lib/notify) — el proveedor se elige **por
 canal**, según qué credenciales estén seteadas (no un switch global): `email` va
@@ -222,9 +254,9 @@ deploy). `whatsapp` va por Twilio con el número de WhatsApp del consultorio (ve
 **Altas (todas siguen el mismo patrón DNI-first):**
 
 - **Paciente** (staff, chat o vista Sistema): DNI conocido → se lo suma y se le
-  asegura un login sin PIN (`ensurePatientLogin`); DNI nuevo → nombre, nacimiento,
+  asegura un login sin contraseña (`ensurePatientLogin`); DNI nuevo → nombre, nacimiento,
   cobertura, email y teléfono. En ambos casos entra con DNI/email + "Olvidé mi
-  PIN".
+  contraseña".
 - **Profesional / secretaría** (`POST /api/professionals`, solo `canAdmin`): DNI
   conocido → se lo suma (el profesional con `providers` + agenda propias en esta
   organización); DNI nuevo → nombre, email, teléfono (+ tipo/especialidad de
@@ -232,14 +264,14 @@ deploy). `whatsapp` va por Twilio con el número de WhatsApp del consultorio (ve
 - **Paciente por autogestión** (_"Soy paciente y no tengo cuenta"_, sin sesión):
   si el DNI ya tiene ficha **y todavía no tiene login**, para reclamarlo el
   **email y el teléfono deben coincidir** con los de la ficha (`normEmail` /
-  `normPhone`) → si no, `403`; si ya tiene login → `409` ("recuperá el PIN").
+  `normPhone`) → si no, `403`; si ya tiene login → `409` ("recuperá la contraseña").
 - **Registrar un consultorio nuevo** → **wizard de 3 pasos** (`POST
   /api/organizations`): (1) el consultorio — nombre, dirección, localidad,
   teléfono, horarios; (2) tu cuenta — nombre, **DNI**, email, **teléfono**, y si
   sos *secretaría administrativa* o *profesional* (con especialidad y consultorio);
   (3) confirmar. Quien funda queda con `membership.can_admin` **aunque elija
   "profesional"**, así una consulta unipersonal puede seguir sumando gente. El
-  PIN se elige igual con "Olvidé mi PIN".
+  contraseña se elige igual con "Olvidé mi contraseña".
 
 ### 4.2 Los tres roles
 
@@ -270,7 +302,7 @@ deploy). `whatsapp` va por Twilio con el número de WhatsApp del consultorio (ve
   default de dev), la app **no arranca** — un secreto conocido dejaría forjar
   cookies de sesión y suplantar cualquier rol/consultorio. En dev cae al default.
   La cookie lleva `Secure` solo en producción (para que el `http` local funcione).
-- **Recuperación de PIN** (`pin_reset_codes`): el código va **hasheado con salt**
+- **Recuperación de contraseña** (`pin_reset_codes`, nombre histórico de la tabla): el código va **hasheado con salt**
   por fila, con TTL de 10 min, tope de 5 intentos (después se quema) y *cooldown*
   de reenvío. La respuesta del endpoint `request` no cambia según exista o no la
   cuenta → **sin enumeración**. El destino se muestra siempre enmascarado
@@ -286,23 +318,28 @@ deploy). `whatsapp` va por Twilio con el número de WhatsApp del consultorio (ve
 
 ### Usuarios sembrados
 
-Los datos de ejemplo cargados en la base dejan el PIN puesto (para no pasar por
-"Olvidé mi PIN" en cada prueba), así que entran con **email + PIN**. Los
-pacientes de ejemplo también entran con su **DNI** (`getUserByDni` cae a buscar
-por la ficha). Las altas nuevas —hechas desde la app— arrancan sin PIN.
+Los usuarios de ejemplo **no traen contraseña** (no hay credenciales de demo en el repo). Para
+probar sin pasar por el código de "Olvidé mi contraseña" en cada vez, en tu base de desarrollo:
 
-| Email | Perfil · profesión | Consultorios | PIN |
-| --- | --- | --- | --- |
-| `elena.ruiz@clavdia.test` | profesional · Clínica Médica | Belgrano **y** Palermo (elige al entrar) | `2468` |
-| `martin.sosa@clavdia.test` | profesional · Cardiología | Belgrano | `1357` |
-| `sofia.paz@clavdia.test` | profesional · Dermatología | Palermo | `3690` |
-| `paula.bianchi@clavdia.test` | profesional · Psicología | Palermo | `1470` |
-| `nicolas.ferrari@clavdia.test` | profesional · Medicina del deporte · **fundador** (`canAdmin`) | Clínica del Deporte | `2580` |
-| `recepcion.belgrano@clavdia.test` | secretaría administrativa | Belgrano | `1234` |
-| `recepcion.palermo@clavdia.test` | secretaría administrativa | Palermo | `4321` |
-| `recepcion.deporte@clavdia.test` | secretaría administrativa | Clínica del Deporte | `5678` |
-| `maria.gomez@example.com` | paciente | Belgrano **y** Palermo | `1111` |
-| `jorge.fernandez@example.com` | paciente | Belgrano | `2222` |
+```bash
+npm run user:set-password -- elena.ruiz@clavdia.test "una frase larga de prueba"
+```
+
+(cumple la misma política que la app). Los pacientes de ejemplo también entran con su **DNI**
+(`getUserByDni` cae a buscar por la ficha). Las altas hechas desde la app arrancan sin contraseña.
+
+| Email | Perfil · profesión | Consultorios |
+| --- | --- | --- |
+| `elena.ruiz@clavdia.test` | profesional · Clínica Médica | Belgrano **y** Palermo (elige al entrar) |
+| `martin.sosa@clavdia.test` | profesional · Cardiología | Belgrano |
+| `sofia.paz@clavdia.test` | profesional · Dermatología | Palermo |
+| `paula.bianchi@clavdia.test` | profesional · Psicología | Palermo |
+| `nicolas.ferrari@clavdia.test` | profesional · Medicina del deporte · **fundador** (`canAdmin`) | Clínica del Deporte |
+| `recepcion.belgrano@clavdia.test` | secretaría administrativa | Belgrano |
+| `recepcion.palermo@clavdia.test` | secretaría administrativa | Palermo |
+| `recepcion.deporte@clavdia.test` | secretaría administrativa | Clínica del Deporte |
+| `maria.gomez@example.com` | paciente | Belgrano **y** Palermo |
+| `jorge.fernandez@example.com` | paciente | Belgrano |
 
 Dra. Ruiz demuestra el profesional multi-consultorio; María, el paciente que
 opera en varios; Dr. Ferrari, un profesional que **también** administra su
@@ -416,12 +453,12 @@ turno y avanza a medida que se atiende. Cada turno guarda `actual_start` /
 | `getDailyReport` | profesional, recepción | Resumen del día: atendidos / cancelados / pendientes / **recaudado**, con detalle. El profesional ve el suyo; recepción todo el consultorio (o filtra por uno). |
 | `closeDay` | **solo recepción** | Cierre del día: calcula y **guarda** el resumen del consultorio y el de cada profesional (`daily_reports`). Simula lo que en producción dispararía un workflow durable al terminar el último turno. |
 
-### 5.7 Altas (DNI-first, sin PIN a mano)
+### 5.7 Altas (DNI-first, sin contraseña a mano)
 
 | Tool | Roles | Qué hace |
 | --- | --- | --- |
-| `registerPatient` | profesional, recepción | **DNI conocido** → se lo suma al consultorio activo y se le asegura un login sin PIN (`ensurePatientLogin`), sin pedir nada más. **DNI nuevo** → además nombre, nacimiento (AAAA-MM-DD), cobertura, email y teléfono. En los dos casos el paciente entra con su DNI/email + "Olvidé mi PIN". |
-| `registerProfessional` | **secretaría o profesional fundador** (`canAdmin`) | `role: "medico"` (default) o `"recepcion"`. **DNI conocido** → se suma a la organización: el profesional con `providers` + `membership` + **agenda** propias; la secretaría con `membership` `can_admin`. **DNI nuevo** → además nombre, email, teléfono (+ tipo/especialidad de `SPECIALTIES` si es `medico`). Dedup por DNI y después email. **Nunca se asigna un PIN**: la persona lo elige con "Olvidé mi PIN". También como formulario en la vista Sistema ("+ Agregar al equipo"). |
+| `registerPatient` | profesional, recepción | **DNI conocido** → se lo suma al consultorio activo y se le asegura un login sin contraseña (`ensurePatientLogin`), sin pedir nada más. **DNI nuevo** → además nombre, nacimiento (AAAA-MM-DD), cobertura, email y teléfono. En los dos casos el paciente entra con su DNI/email + "Olvidé mi contraseña". |
+| `registerProfessional` | **secretaría o profesional fundador** (`canAdmin`) | `role: "medico"` (default) o `"recepcion"`. **DNI conocido** → se suma a la organización: el profesional con `providers` + `membership` + **agenda** propias; la secretaría con `membership` `can_admin`. **DNI nuevo** → además nombre, email, teléfono (+ tipo/especialidad de `SPECIALTIES` si es `medico`). Dedup por DNI y después email. **Nunca se asigna una contraseña**: la persona la elige con "Olvidé mi contraseña". También como formulario en la vista Sistema ("+ Agregar al equipo"). |
 
 ---
 
@@ -494,8 +531,8 @@ Cada acción vuelve a chequear rol / consultorio / propiedad en el servidor.
   equipo"** (`POST /api/professionals`, toggle **Profesional / Secretaría**).
   Primer campo: el **DNI**. Si la persona ya está en el sistema, con eso se la
   suma; si es nueva se piden nombre, email, teléfono y —si es profesional— el
-  **tipo** de `SPECIALTIES` (con "Otra…"). **Sin campo de PIN**: entra con "Olvidé
-  mi PIN". Cada profesional tiene un botón **"Horario"** que despliega el mismo
+  **tipo** de `SPECIALTIES` (con "Otra…"). **Sin campo de contraseña**: entra con "Olvidé
+  mi contraseña". Cada profesional tiene un botón **"Horario"** que despliega el mismo
   editor de horario de trabajo que el médico ve en "Mi perfil" (ver más abajo).
   Checklist de _Primeros pasos_ mientras no haya profesionales.
 
@@ -544,6 +581,26 @@ y _Mis pedidos de cambio_ en revisión.
 
 ---
 
+### 6.3 Importar datos de otro sistema
+
+Dos cosas, las dos pensadas para que **nada se mezcle ni se pise**:
+
+- **Pacientes (CSV)** — sección *Importar datos* del menú (solo administración; también el botón «Importar» de
+  Pacientes). Pasos Qué traer → Revisar → Listo, con subida y análisis con avance real, y una pantalla para cada
+  problema (formato, tamaño, vacío, dañado, columnas, conexión, sesión, permiso, otra importación en curso, todo
+  ya existía, falla). Es todo o nada (una transacción) y una sola importación a la vez por consultorio. Las filas
+  que quedan afuera se descargan en CSV para corregirlas. Se puede **deshacer durante 7 días**. Código:
+  `src/lib/import/patients-csv.ts` (parser), `src/lib/domain/patient-import.ts` (reglas), `src/lib/db/import-repo.ts`,
+  `/api/imports/patients`, UI en `src/app/import-patients-panel.tsx`. Migración `0037`.
+- **Historia clínica (PDF)** — se sube **desde la ficha de un paciente** (Historia clínica → *Importar historia*), nunca
+  en bloque, para que quede ligada a la persona correcta. Solo el/la profesional (misma regla que la historia
+  clínica). Subida en tres pasos con el bucket privado: preparar → subir directo (URL firmada) → verificar (es un
+  PDF, sin contraseña, hasta 50 MB, y no está ya cargado: huella SHA-256). Queda como documento «Importada», aparte de
+  las consultas firmadas; se puede quitar durante 7 días. Código: `src/lib/domain/imported-docs.ts`,
+  `src/lib/db/imported-docs-repo.ts`, `/api/patients/[id]/documents[/docId]`, UI en `src/app/import-historia.tsx`.
+  Migración `0041`. Pendiente: detectar a qué persona pertenece el PDF leyendo su texto (hoy lo confirma quien sube),
+  leer páginas con OCR para poder buscar adentro, y desbloquear PDF con contraseña.
+
 ## 7. Modelo de datos (Postgres / Supabase)
 
 La base es **Postgres** (un proyecto de [Supabase](https://supabase.com) por
@@ -562,8 +619,8 @@ consultar (o cargar) cualquiera de los tres directamente.
 | Tabla | Para qué |
 | --- | --- |
 | `organizations` | los consultorios (inquilinos): nombre, `slug`, dirección, **localidad**, horarios, teléfono. |
-| `users` | login **global**: nombre, **email** + **dni** (ambos con índice único, cualquiera sirve para entrar), **phone**, rol, `pin_hash`/`pin_salt` (scrypt; `''` = todavía sin PIN), `patient_id`. |
-| `pin_reset_codes` | códigos de un solo uso para recuperar / activar el PIN: `code_hash`/`code_salt`, `channel` (`email`/`sms`), `sent_to` (enmascarado), `attempts`, `expires_at`, `consumed_at`. |
+| `users` | login **global**: nombre, **email** + **dni** (ambos con índice único, cualquiera sirve para entrar), **phone**, rol, `password_hash` (scrypt versionado; `''` = todavía sin contraseña), `patient_id`. |
+| `pin_reset_codes` | códigos de un solo uso para recuperar / activar la contraseña: `code_hash`/`code_salt`, `channel` (`email`/`sms`), `sent_to` (enmascarado), `attempts`, `expires_at`, `consumed_at`. |
 | `memberships` | staff × organización: `role`, `provider_id` en ese consultorio y `can_admin`. Un profesional puede tener varias. |
 | `patient_organizations` | paciente × organización: en qué consultorios está asociado. |
 | `providers` | profesionales (por consultorio): nombre, especialidad, consultorio, `default_fee`. |
@@ -628,9 +685,9 @@ migración nueva: un archivo `NNNN_algo.sql` en `src/lib/db/migrations/` y
 | `AUTH_SECRET` | ✅ en prod | Firma la cookie de sesión (HMAC). En dev cae a un default; **en producción es obligatoria** y debe medir ≥ 32 chars random o la app no arranca (`openssl rand -base64 48`). |
 | `AGENT_MODEL` | — | Id de modelo Anthropic. Default `claude-haiku-4-5-20251001` (barato para probar; se puede subir a `claude-sonnet-4-5`). |
 | `SMTP_USER` / `SMTP_PASS` | — | Email por SMTP (nodemailer) con un Gmail del consultorio: `SMTP_PASS` es una **contraseña de aplicación** de Google (16 letras, exige verificación en 2 pasos; los espacios se ignoran). Gratis, ~500 mails/día. Tiene prioridad sobre Resend. Opcionales: `SMTP_HOST` (default `smtp.gmail.com`), `SMTP_PORT` (default `465`; con `587` usa STARTTLS) y `MAIL_FROM` (ej. `Klavdia <consultorio@gmail.com>`; Gmail solo deja enviar como la misma cuenta o un alias verificado). |
-| `RESEND_API_KEY` | — | API key de [resend.com](https://resend.com) (**API Keys**). Si está seteada, los mensajes de canal `email` (código de recuperación de PIN, confirmación/cancelación/recordatorio de turno) salen por Resend; si no, se imprimen en la consola del server (alcanza para dev y un primer deploy). Ver [`src/lib/notify`](src/lib/notify). |
+| `RESEND_API_KEY` | — | API key de [resend.com](https://resend.com) (**API Keys**). Si está seteada, los mensajes de canal `email` (código de recuperación de contraseña, confirmación/cancelación/recordatorio de turno) salen por Resend; si no, se imprimen en la consola del server (alcanza para dev y un primer deploy). Ver [`src/lib/notify`](src/lib/notify). |
 | `RESEND_FROM` | — | Remitente de los mails, ej. `Clavdia <turnos@tudominio.com>` — tiene que ser un dominio verificado en Resend. Default `Clavdia <onboarding@resend.dev>` (solo entrega de forma confiable a la cuenta dueña de Resend; no sirve para pacientes reales). |
-| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | — | Credenciales de [twilio.com](https://twilio.com). Si las tres variables de Twilio están seteadas, los mensajes de canal `sms` (hoy, el código de recuperación de PIN por SMS) salen por Twilio; si no, se imprimen en la consola del server. |
+| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | — | Credenciales de [twilio.com](https://twilio.com). Si las tres variables de Twilio están seteadas, los mensajes de canal `sms` (hoy, el código de recuperación de contraseña por SMS) salen por Twilio; si no, se imprimen en la consola del server. |
 | `TWILIO_FROM` | — | Número de Twilio con capacidad SMS, en formato E.164 (ej. `+14155238886`). Es un recurso distinto del número de WhatsApp, que carga cada consultorio en la app. |
 | `CRON_SECRET` | recomendada | Secreto compartido que valida al cron externo que llama `GET /api/cron/reminders` y `GET /api/cron/regenerate-schedules` (ver más abajo, mismo chequeo en `src/lib/auth/cron.ts`). Sin esto los endpoints quedan sin autenticación (se loguea un warning). |
 
@@ -685,7 +742,7 @@ consultorio", solo admins; se guarda en `organizations.whatsapp_from`, migració
 0006). Ese número es el remitente de la confirmación, cancelación y recordatorio
 de turno de **ese** consultorio, para pacientes con teléfono en la ficha; sin
 número cargado, el consultorio sigue por email. No hay número global de respaldo:
-un consultorio nunca escribe desde la identidad de otro. "Olvidé mi PIN" ofrece
+un consultorio nunca escribe desde la identidad de otro. "Olvidé mi contraseña" ofrece
 WhatsApp usando el número del primer consultorio de la persona que tenga uno.
 El teléfono del paciente se normaliza a E.164 asumiendo Argentina (`toE164` en
 [`src/lib/notify`](src/lib/notify)). Solo salientes por ahora.
@@ -716,25 +773,25 @@ sola entre reinicios del server.
 **Gratis, sin gastar tokens** (login y paneles):
 
 - Login `elena.ruiz@clavdia.test` / `2468` → como está en dos consultorios, la UI
-  pide **elegir cuál** (Belgrano / Palermo). Datos o PIN mal → error genérico.
+  pide **elegir cuál** (Belgrano / Palermo). Datos o contraseña mal → error genérico.
 - Con Dra. Ruiz adentro (entró por Belgrano), usá el **selector de consultorio
   del encabezado**: la agenda y el panel cambian a Palermo.
 - Login `28.444.123` / `1111` (María por **DNI** en vez de email) → misma sesión.
-- **"Olvidé mi PIN"** con `maria.gomez@example.com` o `28444123` → mirá la consola
-  del server: el transporte `log` imprime el código de 6 dígitos. Pegalo + un PIN
+- **"Olvidé mi contraseña"** con `maria.gomez@example.com` o `28444123` → mirá la consola
+  del server: el transporte `log` imprime el código de 6 dígitos. Pegalo + una contraseña de 12+ caracteres
   nuevo → María queda logueada. Pedirlo para un email inexistente devuelve el
   **mismo** mensaje (sin filtrar si existe).
 - "Registrar un consultorio nuevo" → **wizard de 3 pasos**. En el paso 2 va tu
   **DNI + teléfono** y si sos *profesional* (elegís el **tipo**, con "Otra…") o
-  *secretaría*. Al crear entrás directo; primera vez sin PIN → te manda a "Olvidé
-  mi PIN". En la vista Sistema aparece la pestaña **Profesionales** con
+  *secretaría*. Al crear entrás directo; primera vez sin contraseña → te manda a "Olvidé
+  mi contraseña". En la vista Sistema aparece la pestaña **Profesionales** con
   **"+ Agregar al equipo"** y la checklist de primeros pasos.
 - "Soy paciente y no tengo cuenta" → alta por autogestión (DNI + datos; para
   reclamar una ficha existente, email y teléfono tienen que coincidir).
 - Login `martin.sosa@clavdia.test` / `1357` (médico **sin** admin) → en Sistema
   **no** ve la pestaña Profesionales; `nicolas.ferrari@clavdia.test` / `2580`
   (profesional fundador) **sí**. En "+ Agregar al equipo" el primer campo es el
-  **DNI**: uno nuevo despliega nombre/email/teléfono/tipo; sin campo de PIN.
+  **DNI**: uno nuevo despliega nombre/email/teléfono/tipo; sin campo de contraseña.
 - Mirá los paneles: profesional ve *Consultorio · ahora* + *Mi agenda*; paciente
   ve *Tu turno de hoy* + *Mis turnos* (solo los suyos).
 - Conmutá **Asistente / Sistema** en el encabezado (se recuerda; la conversación
@@ -758,7 +815,7 @@ sola entre reinicios del server.
 | --- | --- | --- | --- |
 | A1 | Recepción `1234` | `Llamó Jorge Fernández, DNI 20.999.888, quiere renovar la receta de Apixabán.` | Busca al paciente, briefing, "⏸ esperando a una persona". Aparece la tarjeta en el panel. **Apretá Aprobar** → el chat sigue solo y registra la renovación. |
 | A2 | Recepción | `Una Gómez quiere cancelar su turno de mañana, no sé si María o Mario.` | `askHumanInput` (homónimos). Respondé en el panel. |
-| A3 | Recepción | `Alta de profesional: Dr. Bruno Vega, DNI 27.111.222, bruno.vega@clavdia.test, tel 11-5555-9090, traumatología, consultorio 6.` | `registerProfessional` (DNI nuevo) → crea profesional + `membership` + agenda, **sin PIN**. Entra con DNI/email + "Olvidé mi PIN". |
+| A3 | Recepción | `Alta de profesional: Dr. Bruno Vega, DNI 27.111.222, bruno.vega@clavdia.test, tel 11-5555-9090, traumatología, consultorio 6.` | `registerProfessional` (DNI nuevo) → crea profesional + `membership` + agenda, **sin contraseña**. Entra con DNI/email + "Olvidé mi contraseña". |
 | A4 | Recepción | `Recaudación de hoy del consultorio.` → luego `Cerrá el día.` | `getDailyReport` (total + por profesional) → `closeDay` (guarda el resumen). |
 | B1 | Dra. Ruiz `2468` | (o botón "Iniciar atención") `Que pase el que sigue.` | `startAttention`; Mario Gómez 🎂 queda "en atención". |
 | B2 | Dra. Ruiz | `Se me complicó con Mario, avisá que me atraso unos 20 minutos.` | `warnDelay` → aviso tentativo a María y Jorge. |
@@ -791,7 +848,7 @@ src/
 │   ├── system-patients.tsx          cliente: buscador de pacientes + edición de ficha + medicación
 │   ├── system-shared.tsx            cliente: CalRow (acciones por turno), PatientPicker, SlotPicker, helpers
 │   ├── schedule-editor.tsx          cliente: ProviderScheduleCard — patrón semanal + excepciones por fecha
-│   ├── login/page.tsx               (email|DNI)+PIN, picker de consultorio, "Olvidé mi PIN", alta de paciente, wizard de consultorio
+│   ├── login/page.tsx               (email|DNI)+contraseña, picker de consultorio, "Olvidé mi contraseña", alta de paciente, wizard de consultorio
 │   ├── globals.css                  tokens de diseño (Tailwind v4 @theme)
 │   └── api/
 │       ├── chat/route.ts            start(secretaryWorkflow, [messages, actor]) + stream SSE
@@ -813,12 +870,12 @@ src/
 │       ├── patients/[id]/route.ts            GET/PATCH la ficha (scope por rol/consultorio)
 │       ├── patients/[id]/medications/[...]   POST/DELETE medicación de la ficha
 │       ├── organizations/route.ts   GET lista pública · POST wizard self-serve (org + usuario fundador)
-│       ├── professionals/route.ts   POST alta de profesional o secretaría (DNI-first, sin PIN; solo canAdmin)
+│       ├── professionals/route.ts   POST alta de profesional o secretaría (DNI-first, sin contraseña; solo canAdmin)
 │       ├── cron/reminders/route.ts  GET: recordatorio de turno por email — llamado por un cron externo, no por la UI
 │       ├── cron/regenerate-schedules/route.ts   GET: rueda la ventana de slots según el horario configurado — ídem
 │       └── auth/
 │           ├── {login,logout,me,switch-org}/route.ts   login por email|DNI, sesión
-│           └── pin-reset/{request,confirm}/route.ts     código de un solo uso → PIN nuevo
+│           └── pin-reset/{request,confirm}/route.ts     código de un solo uso → contraseña nueva
 ├── workflows/secretary/
 │   ├── workflow.ts                  "use workflow": DurableAgent, prompt cacheado, maxSteps, contabilidad por step
 │   ├── tools.ts                     todas las tools ("use step") + TOOLS_BY_ROLE
@@ -829,7 +886,7 @@ src/
     │   ├── instructions.md          comportamiento base (texto plano)
     │   ├── instructions.ts          lo lee en un "use step" (base + roles/<role>.md)
     │   └── roles/{medico,recepcion,paciente}.md
-    ├── auth/{pin.ts,session.ts,actor.ts}   scrypt (PIN + código de recuperación) + cookie HMAC (AUTH_SECRET fuerte en prod) + hidratación del Actor
+    ├── auth/{password.ts,password-policy.ts,pin.ts,session.ts,actor.ts}   scrypt (contraseña; pin.ts = hash de los códigos de recuperación) + cookie HMAC (AUTH_SECRET fuerte en prod) + hidratación del Actor
     ├── db/
     │   ├── connection.ts             singleton postgres.js (pooled, prepare:false)
     │   ├── migrate.ts migrations/*.sql   runner de migraciones versionadas
@@ -877,11 +934,11 @@ src/
   `onStepFinish` mide tokens por consultorio.
 - **Fail-closed en auth de producción.** Sin `AUTH_SECRET` fuerte la app no
   arranca, en vez de correr con una clave conocida.
-- **Identidad anclada en el DNI, PINs que nadie reparte.** El alta de una persona
-  ya conocida es solo el DNI (sin re-tipear datos ni crear duplicados); el PIN lo
-  elige la propia persona con "Olvidé mi PIN" (código de un solo uso al canal que
+- **Identidad anclada en el DNI, contraseñas que nadie reparte.** El alta de una persona
+  ya conocida es solo el DNI (sin re-tipear datos ni crear duplicados); la contraseña la
+  elige la propia persona con "Olvidé mi contraseña" (código de un solo uso al canal que
   ya está en su ficha — email o SMS, a elección de la persona). Un staff nunca
-  conoce ni dicta el PIN de otro. El envío es un módulo aparte (`src/lib/notify`)
+  conoce ni dicta la contraseña de otro. El envío es un módulo aparte (`src/lib/notify`)
   que elige proveedor por canal — email por Resend, SMS por Twilio, cada uno
   independiente y con fallback a consola si no tiene credenciales — sin tocar el
   resto del código.
@@ -902,8 +959,8 @@ src/
 | --- | --- |
 | Postgres (Supabase) ya en dev/test; prod en el tier free | Upgradear el proyecto de prod antes del launch (los free se pausan por inactividad) |
 | Web corriendo local (`npm run dev`) | Elegir hosting (Vercel u otro) y wirear `DATABASE_URL`/`DATABASE_URL_DIRECT` por entorno |
-| Login (email\|DNI) + PIN + cookie HMAC (`AUTH_SECRET` fuerte y cookie `Secure` en prod) | OAuth/SSO, rotación, MFA, rate-limiting por IP |
-| Recuperación de PIN por email o SMS (Resend/Twilio), confirmación/cancelación/recordatorio de turno por email; cae a consola sin credenciales | WhatsApp como canal adicional; rate-limit y captcha en `pin-reset/request` |
+| Login (email\|DNI) + contraseña (política NIST, scrypt) + cookie HMAC (`AUTH_SECRET` fuerte y cookie `Secure` en prod) | OAuth/SSO, rotación, MFA, rate-limiting por IP |
+| Recuperación de contraseña por email o SMS (Resend/Twilio), confirmación/cancelación/recordatorio de turno por email; cae a consola sin credenciales | WhatsApp como canal adicional; rate-limit y captcha en `pin-reset/request` |
 | Recordatorio de turno disparado por un cron externo (`GET /api/cron/reminders`, sin worker propio) | Cron nativo del hosting (ej. Vercel Cron, ya en `vercel.json`) o un scheduler dedicado con reintentos y alerta si falla |
 | Reclamo de ficha existente verificando que email + teléfono coincidan con la ficha | Verificación real del canal (link / OTP), no "coincide con lo cargado" |
 | "Hoy" y la agenda se anclan a la hora del arranque; el reloj lo mueve el profesional | Reloj real + workflow `sleep()` para el cierre del día y la detección automática de demoras |
@@ -917,7 +974,7 @@ criterio médico.
 ## App del paciente (PWA) y avisos push
 
 El paciente usa la **misma web, instalada en el celular** (sin App Store ni cuenta de Apple): `app/manifest.ts`
-+ íconos en `public/` + `public/sw.js`. Entra en `/` con DNI/email + PIN y ve tres pestañas
++ íconos en `public/` + `public/sw.js`. Entra en `/` con DNI/email + contraseña y ve tres pestañas
 ([`patient-app.tsx`](src/app/patient-app.tsx)): **Mi turno** (cuánto falta, demora, avisos), **Chat** con
 Klavdia y **Mis turnos**.
 

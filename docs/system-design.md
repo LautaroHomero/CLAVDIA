@@ -87,7 +87,7 @@ caller, no adentro.
 | Criterio del agente | `src/lib/agent/*.md`, `roles/*.md`, `scribe.md` | Prompts base, por rol y de redacción de notas |
 | Dominio | `src/lib/domain/` | Reglas de negocio: turnos, precios, stock, consulta, notificaciones |
 | Acceso a datos | `src/lib/db/repo.ts`, `billing-repo.ts`, `stock-repo.ts`, `slots.ts` | Queries async con `postgres.js`, siempre filtradas por `organization_id` |
-| Auth | `src/lib/auth/` | Sesión HMAC, PIN scrypt, `Actor`, secreto de cron |
+| Auth | `src/lib/auth/` | Sesión HMAC, contraseña scrypt, `Actor`, secreto de cron |
 | Notificaciones | `src/lib/notify/` | Proveedor elegido por canal; cae a consola sin credenciales |
 
 ## 4. Flujos clave
@@ -197,7 +197,7 @@ erDiagram
 
 ```mermaid
 flowchart TD
-  L[Login: email o DNI + PIN] --> C[Cookie HttpOnly firmada HMAC]
+  L[Login: email o DNI + contraseña] --> C[Cookie HttpOnly firmada HMAC]
   C --> A[Actor: userId, role, patientId?, activeOrg?]
   A --> T[TOOLS_BY_ROLE → activeTools<br/>el modelo no ve lo que no puede usar]
   A --> S[scopePatientId: fuerza patientId del paciente]
@@ -213,7 +213,7 @@ Defensa en capas, ninguna depende del prompt:
 5. **Aprobaciones:** el prompt indica cuándo pedirlas; el código no las fuerza (decisión del challenge).
    Ver riesgos.
 
-Autenticación: PIN de 4 dígitos con scrypt + salt; recuperación con código de un solo uso hasheado
+Autenticación: contraseña (12+ caracteres, política NIST 800-63B) con scrypt versionado; recuperación con código de un solo uso hasheado
 (TTL 10 min, 5 intentos, cooldown 60 s, respuesta idéntica exista o no la cuenta). Producción: la app **no arranca** sin `AUTH_SECRET` fuerte.
 
 ## 7. Agente y control de costo
@@ -261,7 +261,7 @@ flowchart LR
 3. **Sin tests automatizados.** Empezar por `scheduling.ts` y el scoping por rol/organización.
 4. **Datos clínicos reales.** Falta auditoría de accesos, cifrado de campos sensibles, retención y
    consentimiento (Ley 25.326 de Argentina; HIPAA/HDS según mercado).
-5. **Autenticación débil para producción.** PIN de 4 dígitos sin rate-limit por IP ni MFA; el reclamo
+5. **Autenticación para producción.** Contraseña fuerte y bloqueo por cuenta/IP, con segundo factor (TOTP + códigos de recuperación) opcional, obligatorio para el equipo con `MFA_REQUIRED=on`; los pacientes todavía no lo tienen; el reclamo
    de ficha por email + teléfono no verifica el canal.
 6. **Fechas como `TEXT`.** Migrar a `timestamptz` evita bugs de zona horaria.
 7. **Free tier de Supabase** se pausa por inactividad: no apto para prod.
@@ -331,8 +331,8 @@ Las queries siguen filtrando por `organization_id`; la búsqueda cruza clínicas
 como una consulta por organización habilitada, no como un `SELECT` global.
 
 ### Login y altas (sin cambios de fondo)
-Los tres roles ya entran con DNI/email + PIN. Pacientes dados de alta desde la clínica quedan sin
-PIN y lo eligen con "Olvidé mi PIN". Lo único nuevo: el copy del alta le avisa al paciente si
+Los tres roles ya entran con DNI/email + contraseña. Pacientes dados de alta desde la clínica quedan sin
+contraseña y la eligen con "Olvidé mi contraseña". Lo único nuevo: el copy del alta le avisa al paciente si
 puede reservar solo (según la política de esa clínica).
 
 ### Pendiente de decidir

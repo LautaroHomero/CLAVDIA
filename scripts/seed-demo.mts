@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 //   npm run db:seed-demo            → carga (si ya está cargado, no duplica)
 //   npm run db:seed-demo -- --clean → borra solo lo de demo
 //   npm run db:seed-demo -- --mucho → suma ~300 pacientes con mucho historial y turnos (se puede repetir)
-// Los usuarios de demo quedan SIN PIN: ponelo con `npm run user:set-pin -- <email> <PIN>`.
+// Los usuarios de demo quedan SIN contraseña: ponela con `npm run user:set-password -- <email> "<contraseña>"`.
 config({ path: ".env" });
 config({ path: ".env.local", override: true });
 
@@ -298,5 +298,5 @@ if (BIG) {
   }
 }
 console.log(`Demo cargada: ${BIG ? "(modo --mucho) " : DOCS.length + " profesionales,"}, ${patients.length} pacientes, ${past} turnos pasados, ${future} turnos próximos, ${ITEMS.length * orgs.length} productos de stock.`);
-console.log("Los usuarios de demo no tienen PIN: ponelo con `npm run user:set-pin -- <email> <PIN>`.");
+console.log('Los usuarios de demo no tienen contraseña: ponela con `npm run user:set-password -- <email> "<contraseña>"`.');
 process.exit(0);

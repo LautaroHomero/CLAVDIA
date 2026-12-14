@@ -15,7 +15,8 @@
     "evidence:eval": "tsx scripts/evidence-eval.mts",
     "db:photos-to-storage": "tsx scripts/photos-to-storage.mts",
     "push:test": "tsx scripts/push-test.mts",
-    "user:set-pin": "tsx scripts/set-pin.mts",
+    "user:set-password": "tsx scripts/set-password.mts",
+    "user:reset-mfa": "tsx scripts/reset-mfa.mts",
     "db:encrypt": "tsx scripts/encrypt-existing.mts",
     "db:seed-demo": "tsx scripts/seed-demo.mts",
     "db:seed-flujo": "tsx scripts/seed-flujo.mts"
@@ -28,6 +29,7 @@
     "@phosphor-icons/react": "^2.1.10",
     "@workflow/ai": "^4.2.1",
     "ai": "^6.0.279",
+    "aws4fetch": "^1.0.20",
     "next": "16.3.4",
     "nodemailer": "^10.6.0",
     "postgres": "^3.4.7",
