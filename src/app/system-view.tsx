@@ -9,8 +9,12 @@ import { ChangeRequestsCard, type ChangeReq } from "./change-requests";
 import { PerfilView } from "./perfil-view";
 import { ConsultorioView } from "./consultorio-view";
 import { EquipoView } from "./equipo-view";
+import { ImportPatientsPanel } from "./import-patients-panel";
+import { Page } from "./page-ui";
 import { BTN_PRIMARY } from "./ui";
+import { UploadSimpleIcon } from "@phosphor-icons/react";
 import {
+  BTN,
   BTN_DARK,
   CalRow,
   localToday,
@@ -70,7 +74,7 @@ type SystemData =
 
 // ---------------------------------------------------------------------------
 
-export type SystemSection = "agenda" | "pacientes" | "equipo" | "consultorio" | "perfil";
+export type SystemSection = "agenda" | "pacientes" | "equipo" | "consultorio" | "importar" | "perfil";
 
 export function SystemView({
   actor,
@@ -78,7 +82,9 @@ export function SystemView({
   onReserve,
   patientId,
   onNewConsulta,
-  onOpenPrecios,
+  onOpenCatalog,
+  onImport,
+  onGoPatients,
   onLogout,
 }: {
   actor: Actor;
@@ -88,7 +94,11 @@ export function SystemView({
   patientId?: string | null;
   /** Paciente: abre el flujo de reserva (pestaña Turnos) en lugar del formulario de turno. */
   onReserve?: () => void;
-  onOpenPrecios?: () => void;
+  onOpenCatalog?: () => void;
+  /** Administración: abre «Importar datos». */
+  onImport?: () => void;
+  /** Vuelve a Pacientes (desde Importar datos). */
+  onGoPatients?: () => void;
   onLogout?: () => void;
 }) {
   const [data, setData] = useState<SystemData | null>(null);
@@ -204,7 +214,7 @@ export function SystemView({
   }
 
   // Mi perfil, Consultorio y Equipo son pantallas propias, con los datos de acá.
-  if (section === "perfil" || section === "consultorio" || section === "equipo") {
+  if (section === "perfil" || section === "consultorio" || section === "equipo" || section === "importar") {
     if (data?.role !== "staff") return <p className="p-10 text-[13px] text-muted">Cargando…</p>;
     if (section === "perfil") {
       return (
@@ -226,9 +236,16 @@ export function SystemView({
           changeRequests={data.changeRequests}
           flash={flash}
           onDone={done}
-          onOpenPrecios={onOpenPrecios ?? (() => {})}
+          onOpenCatalog={onOpenCatalog ?? (() => {})}
         />
       );
+    }
+    if (section === "importar") {
+      return data.me.canAdmin ? (
+        <Page title="Importar datos" subtitle="Traé a Klavdia los pacientes que tenías en tu sistema anterior. No se borra ni se pisa nada de lo que ya cargaste." flash={flash}>
+          <ImportPatientsPanel onDone={done} onGoPatients={onGoPatients} />
+        </Page>
+      ) : null;
     }
     return data.me.canAdmin ? <EquipoView me={data.me} providers={data.providers} flash={flash} onDone={done} /> : null;
   }
@@ -263,6 +280,11 @@ export function SystemView({
             </div>
           )}
           {data && section === "agenda" && agendaMode === "lista" && <NewAppointmentButton data={data} onDone={done} />}
+          {data?.role === "staff" && section === "pacientes" && data.me.canAdmin && onImport && (
+            <button type="button" className={`${BTN} h-9 px-4 text-[13px]`} onClick={onImport}>
+              <UploadSimpleIcon size={14} aria-hidden /> Importar
+            </button>
+          )}
         </header>
 
         {flash && (

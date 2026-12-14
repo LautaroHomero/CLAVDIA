@@ -123,7 +123,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     { name: after.fullName, email: after.email ?? "", phone: after.phone ?? "", dni: after.dni },
     emailChanged || phoneChanged,
   );
-  // El email y el teléfono son por donde se recupera el PIN: si alguien del consultorio los cambia,
+  // El email y el teléfono son por donde se recupera la contraseña: si alguien del consultorio los cambia,
   // se le avisa al email anterior (así un cambio indebido no pasa desapercibido).
   if (emailChanged && before.email) {
     await getNotifier()

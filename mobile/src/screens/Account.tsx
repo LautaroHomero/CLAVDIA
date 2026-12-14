@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
 import { useSession } from "../session";
-import { Button, T, useTheme } from "../ui";
+import { Button, T, ThemeToggle, useTheme } from "../ui";
 
 const initials = (name: string) =>
   name
@@ -41,13 +41,16 @@ export function AccountButton() {
           <Pressable
             style={{ backgroundColor: t.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, gap: 14, paddingBottom: 36 }}
           >
-            <View style={{ gap: 4 }}>
+            <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+            <View style={{ gap: 4, flex: 1 }}>
               <T v="h2">{actor.name}</T>
               <T v="small" muted>
                 {actor.activeOrg
                   ? `${actor.activeOrg.name}${actor.activeOrg.specialty ? ` · ${actor.activeOrg.specialty}` : ""}`
                   : actor.orgs.map((o) => o.name).join(" · ") || "Paciente"}
               </T>
+            </View>
+            <ThemeToggle />
             </View>
             <Button
               title="Cerrar sesión"

@@ -12,8 +12,9 @@ export interface Actor {
 }
 
 export type LoginResponse =
-  | { ok: true; actor: Actor; token: string; needsOrg?: undefined }
-  | { ok: true; needsOrg: true; organizations: { id: string; name: string; role: Role }[] };
+  | { ok: true; actor: Actor; token: string; needsOrg?: undefined; mfaRequired?: undefined }
+  | { ok: true; needsOrg: true; organizations: { id: string; name: string; role: Role }[]; mfaRequired?: undefined }
+  | { ok: true; mfaRequired: true; needsOrg?: undefined };
 
 export interface CalendarItem {
   id: string;
@@ -95,6 +96,7 @@ export interface Indication {
   id: string;
   kind: "mensaje" | "receta" | "orden" | "derivacion";
   date: string;
+  provider: string | null;
   title: string;
   body: string;
   organization: string;

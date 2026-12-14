@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { chipCls } from "./booking-ui";
 import { INSURER_LIST, InsurerDatalist, reloadInsurers } from "./insurer-datalist";
 import { BIG, Field, Row, Section } from "./page-ui";
-import { send } from "./precios-view";
+import { send } from "./catalog-view";
 import { BTN, BTN_DARK } from "./system-shared";
 
 type Accepted = {
@@ -153,7 +153,7 @@ export function ObrasSocialesTab({ onDone }: { onDone: (msg: string) => void }) 
             </button>
           </form>
         ) : (
-          <p className="text-[12.5px] text-neutral-500">Solo quien puede cambiar precios edita esta lista.</p>
+          <p className="text-[12.5px] text-neutral-500">Solo quien puede editar el catálogo de prácticas y productos edita esta lista.</p>
         )}
         {error && (
           <p role="alert" className="text-[12.5px] text-neutral-200">

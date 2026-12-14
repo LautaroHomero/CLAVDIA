@@ -6,7 +6,7 @@ import { useSession } from "../session";
 import type { Role } from "../types";
 import { Button, Card, ErrorText, Field, T, Wordmark, useAsync, useTheme } from "../ui";
 
-type Step = "login" | "org" | "forgot" | "code";
+type Step = "login" | "org" | "mfa" | "forgot" | "code";
 
 export function Login() {
   const t = useTheme();
@@ -14,18 +14,24 @@ export function Login() {
   const { login } = useSession();
   const [step, setStep] = useState<Step>("login");
   const [identifier, setIdentifier] = useState("");
-  const [pin, setPin] = useState("");
+  const [password, setPassword] = useState("");
   const [orgs, setOrgs] = useState<{ id: string; name: string; role: Role }[]>([]);
   const [code, setCode] = useState("");
   const [notice, setNotice] = useState("");
+  const [orgId, setOrgId] = useState<string | undefined>();
+  const [mfaCode, setMfaCode] = useState("");
 
   const id = identifier.trim();
   const idBody = id.includes("@") ? { email: id } : { dni: id.replace(/\D/g, "") };
 
-  const enter = useAsync(async (orgId?: string) => {
-    const choose = await login(id, pin, orgId);
-    if (choose) {
-      setOrgs(choose);
+  const enter = useAsync(async (chosenOrg?: string, code?: string) => {
+    if (chosenOrg) setOrgId(chosenOrg);
+    const next = await login(id, password, chosenOrg ?? orgId, code);
+    if (next === "mfa") {
+      setMfaCode("");
+      setStep("mfa");
+    } else if (next) {
+      setOrgs(next);
       setStep("org");
     }
   });
@@ -37,7 +43,7 @@ export function Login() {
   });
 
   const confirmCode = useAsync(async () => {
-    await api("/api/auth/pin-reset/confirm", { method: "POST", body: { ...idBody, code: code.trim(), newPin: pin } });
+    await api("/api/auth/pin-reset/confirm", { method: "POST", body: { ...idBody, code: code.trim(), newPassword: password } });
     await enter.run();
   });
 
@@ -60,9 +66,11 @@ export function Login() {
           <T v="body" muted>
             {step === "org"
               ? "¿En qué consultorio vas a trabajar?"
-              : step === "login"
+              : step === "mfa"
+                ? "Verificación en dos pasos."
+                : step === "login"
                 ? "Tus turnos, indicaciones y avisos en un lugar."
-                : "Te mandamos un código al email o celular de tu ficha para elegir un PIN."}
+                : "Te mandamos un código al email o celular de tu ficha para elegir tu contraseña."}
           </T>
         </View>
 
@@ -80,20 +88,20 @@ export function Login() {
               returnKeyType="next"
             />
             <Field
-              label="PIN"
-              value={pin}
-              onChangeText={(v) => setPin(v.replace(/\D/g, "").slice(0, 4))}
-              keyboardType="number-pad"
+              label="Contraseña"
+              value={password}
+              onChangeText={setPassword}
               secureTextEntry
-              maxLength={4}
-              autoComplete="password"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="current-password"
               textContentType="password"
               onSubmitEditing={() => void enter.run()}
             />
             {!!enter.error && <ErrorText>{enter.error}</ErrorText>}
-            <Button title="Entrar" onPress={() => void enter.run()} loading={enter.busy} disabled={!id || pin.length !== 4} />
-            {link("Primera vez u olvidé mi PIN", () => {
-              setPin("");
+            <Button title="Entrar" onPress={() => void enter.run()} loading={enter.busy} disabled={!id || !password} />
+            {link("Primera vez u olvidé mi contraseña", () => {
+              setPassword("");
               setStep("forgot");
             })}
           </View>
@@ -111,6 +119,31 @@ export function Login() {
             ))}
             {!!enter.error && <ErrorText>{enter.error}</ErrorText>}
             {link("Volver", () => setStep("login"))}
+          </View>
+        )}
+
+        {step === "mfa" && (
+          <View style={{ gap: 14 }}>
+            <T v="body" muted>
+              Escribí el código de 6 dígitos de tu app autenticadora, o uno de tus códigos de recuperación.
+            </T>
+            <Field
+              label="Código"
+              value={mfaCode}
+              onChangeText={(v) => setMfaCode(v.slice(0, 11))}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              autoComplete="one-time-code"
+              textContentType="oneTimeCode"
+              onSubmitEditing={() => void enter.run(undefined, mfaCode.trim())}
+            />
+            {!!enter.error && <ErrorText>{enter.error}</ErrorText>}
+            <Button title="Verificar" onPress={() => void enter.run(undefined, mfaCode.trim())} loading={enter.busy} disabled={!mfaCode.trim()} />
+            {link("Volver", () => {
+              setPassword("");
+              setOrgId(undefined);
+              setStep("login");
+            })}
           </View>
         )}
 
@@ -145,19 +178,24 @@ export function Login() {
               textContentType="oneTimeCode"
             />
             <Field
-              label="PIN nuevo (4 números)"
-              value={pin}
-              onChangeText={(v) => setPin(v.replace(/\D/g, "").slice(0, 4))}
-              keyboardType="number-pad"
+              label="Contraseña nueva (8 caracteres o más)"
+              value={password}
+              onChangeText={setPassword}
               secureTextEntry
-              maxLength={4}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="new-password"
+              textContentType="newPassword"
             />
+            <T v="small" muted>
+              Una frase de varias palabras es fácil de recordar y muy segura. No uses tu DNI, tu email ni tu nombre.
+            </T>
             {!!(confirmCode.error || enter.error) && <ErrorText>{confirmCode.error || enter.error}</ErrorText>}
             <Button
-              title="Guardar PIN y entrar"
+              title="Guardar contraseña y entrar"
               onPress={() => void confirmCode.run()}
               loading={confirmCode.busy || enter.busy}
-              disabled={code.length !== 6 || pin.length !== 4}
+              disabled={code.length !== 6 || [...password].length < 12}
             />
             {link("Pedir otro código", () => setStep("forgot"))}
           </View>

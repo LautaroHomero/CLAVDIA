@@ -2,8 +2,10 @@
 // Tokens tomados de la web (tinta carbón, lienzo claro / negro, tarjetas con borde fino).
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import * as SecureStore from "expo-secure-store";
 import {
   ActivityIndicator,
+  Appearance,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -47,9 +49,26 @@ export type Theme = typeof dark;
 const ThemeCtx = createContext<Theme>(dark);
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const scheme = useColorScheme();
+  useEffect(() => {
+    void loadThemePref(); // aplica la preferencia guardada al abrir la app
+  }, []);
   return <ThemeCtx.Provider value={scheme === "light" ? light : dark}>{children}</ThemeCtx.Provider>;
 }
 export const useTheme = () => useContext(ThemeCtx);
+
+// Preferencia de apariencia: "system" sigue al teléfono; "light"/"dark" la fuerzan.
+export type ThemePref = "system" | "light" | "dark";
+const PREF_KEY = "klavdia.themePref";
+export async function loadThemePref(): Promise<ThemePref> {
+  const v = await SecureStore.getItemAsync(PREF_KEY).catch(() => null);
+  const pref: ThemePref = v === "light" || v === "dark" ? v : "system";
+  Appearance.setColorScheme(pref === "system" ? "unspecified" : pref);
+  return pref;
+}
+export async function saveThemePref(pref: ThemePref) {
+  Appearance.setColorScheme(pref === "system" ? "unspecified" : pref);
+  await SecureStore.setItemAsync(PREF_KEY, pref).catch(() => {});
+}
 
 // ---------------------------------------------------------------------------
 // Texto
@@ -378,3 +397,79 @@ const s = StyleSheet.create({
   tabMark: { position: "absolute", top: 0, left: 14, right: 14, height: 2 },
   badge: { position: "absolute", top: 12, right: "22%", width: 7, height: 7, borderRadius: 4 },
 });
+
+// ---------------------------------------------------------------------------
+// Selector de tema (como en la web): luna / sol, sin librería de íconos.
+// ---------------------------------------------------------------------------
+
+function MoonGlyph({ color, bg, size = 16 }: { color: string; bg: string; size?: number }) {
+  // Luna creciente: un disco y otro disco del color del fondo, corrido, encima.
+  return (
+    <View style={{ width: size, height: size }}>
+      <View style={{ position: "absolute", width: size, height: size, borderRadius: size / 2, backgroundColor: color }} />
+      <View
+        style={{
+          position: "absolute",
+          left: size * 0.35,
+          top: -size * 0.1,
+          width: size * 0.8,
+          height: size * 0.8,
+          borderRadius: size * 0.4,
+          backgroundColor: bg,
+        }}
+      />
+    </View>
+  );
+}
+
+function SunGlyph({ color, size = 16 }: { color: string; size?: number }) {
+  const core = size * 0.42;
+  return (
+    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+      {[0, 45, 90, 135].map((deg) => (
+        <View
+          key={deg}
+          style={{
+            position: "absolute",
+            width: 1.6,
+            height: size,
+            borderRadius: 1,
+            backgroundColor: color,
+            transform: [{ rotate: `${deg}deg` }],
+          }}
+        />
+      ))}
+      <View style={{ width: core + 3, height: core + 3, borderRadius: (core + 3) / 2, backgroundColor: "transparent" }} />
+      <View style={{ position: "absolute", width: core + 3, height: core + 3, borderRadius: (core + 3) / 2, backgroundColor: color }} />
+    </View>
+  );
+}
+
+/** Dos íconos en un segmentado: luna (oscuro) y sol (claro). Guarda la elección en el teléfono. */
+export function ThemeToggle() {
+  const t = useTheme();
+  const scheme = useColorScheme() === "light" ? "light" : "dark";
+  const opt = (value: "dark" | "light", label: string) => {
+    const on = scheme === value;
+    const color = on ? t.fg : t.muted;
+    const chipBg = on ? t.border : "transparent";
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ selected: on }}
+        onPress={() => void saveThemePref(value)}
+        hitSlop={4}
+        style={{ width: 38, height: 34, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: chipBg }}
+      >
+        {value === "dark" ? <MoonGlyph color={color} bg={on ? t.border : t.surface} /> : <SunGlyph color={color} />}
+      </Pressable>
+    );
+  };
+  return (
+    <View style={{ flexDirection: "row", gap: 2, padding: 2, borderWidth: 1, borderColor: t.border, borderRadius: 10 }}>
+      {opt("dark", "Tema oscuro")}
+      {opt("light", "Tema claro")}
+    </View>
+  );
+}

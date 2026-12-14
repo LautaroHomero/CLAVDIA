@@ -3,7 +3,7 @@ import type { Role } from "@/lib/domain/types";
 
 export const SESSION_COOKIE = "clinic_session";
 const MAX_AGE_SECONDS = 60 * 60 * 12; // 12h
-/** La app móvil no puede pedir el PIN cada 12 h; se revoca igual con `sessions_valid_after`. */
+/** La app móvil no puede pedir la contraseña cada 12 h; se revoca igual con `sessions_valid_after`. */
 const MOBILE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 días
 
 /** What actually lives in the signed cookie — the full Actor is rehydrated per request. */
@@ -101,4 +101,22 @@ export function sessionSetCookie(token: string): string {
 
 export function sessionClearCookie(): string {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax${SECURE}; Max-Age=0`;
+}
+
+/**
+ * Último consultorio en el que trabajó esta persona en este navegador. Solo un id (no abre nada por sí
+ * solo: el login igual verifica que la persona sea miembro). Sirve para entrar directo al de siempre
+ * en vez de preguntar "¿a qué consultorio?" cada vez; se cambia adentro con el selector.
+ */
+const LAST_ORG_COOKIE = "klv_last_org";
+const LAST_ORG_MAX_AGE = 60 * 60 * 24 * 365;
+
+export function lastOrgSetCookie(organizationId: string): string {
+  return `${LAST_ORG_COOKIE}=${encodeURIComponent(organizationId)}; Path=/; HttpOnly; SameSite=Lax${SECURE}; Max-Age=${LAST_ORG_MAX_AGE}`;
+}
+
+export function lastOrgFromRequest(req: Request): string | null {
+  const cookie = req.headers.get("cookie") ?? "";
+  const match = cookie.match(new RegExp(`(?:^|;\\s*)${LAST_ORG_COOKIE}=([^;]+)`));
+  return match?.[1] ? decodeURIComponent(match[1]) : null;
 }

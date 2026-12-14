@@ -11,7 +11,7 @@ import {
   type OrgInsurer,
 } from "@/lib/db/insurance-repo";
 import { getPatient, listProviders, patientInOrg } from "@/lib/db/repo";
-import { canEditPrices } from "./billing";
+import { canEditCatalog } from "./billing";
 import { checkCoverage, matchInsurer, normCoverage, type AcceptedInsurer, type CoverageCheck } from "./insurance-match";
 import type { Actor } from "./types";
 
@@ -66,7 +66,7 @@ export async function orgCoverage(actor: Actor): Promise<Result<OrgCoverageView>
     listOrgInsurers(orgId),
     acceptedFor(orgId),
     coverageUsage(orgId),
-    canEditPrices(actor),
+    canEditCatalog(actor),
     listProviders(orgId, { activeOnly: true }),
   ]);
   return {
@@ -96,7 +96,7 @@ export interface SaveOrgInsurerInput {
 export async function saveOrgInsurer(actor: Actor, input: SaveOrgInsurerInput): Promise<Result<{ insurerId: string; created: boolean }>> {
   const orgId = staffOrg(actor);
   if (!orgId) return fail("Solo para el equipo del consultorio.", 403);
-  if (!(await canEditPrices(actor))) {
+  if (!(await canEditCatalog(actor))) {
     return fail("No tenés permiso para cambiar con qué obras sociales atiende el consultorio. Pedile a un administrador.", 403);
   }
 
@@ -134,7 +134,7 @@ export async function saveOrgInsurer(actor: Actor, input: SaveOrgInsurerInput): 
 export async function removeOrgInsurer(actor: Actor, insurerId: string): Promise<Result> {
   const orgId = staffOrg(actor);
   if (!orgId) return fail("Solo para el equipo del consultorio.", 403);
-  if (!(await canEditPrices(actor))) {
+  if (!(await canEditCatalog(actor))) {
     return fail("No tenés permiso para cambiar con qué obras sociales atiende el consultorio. Pedile a un administrador.", 403);
   }
   return (await deleteOrgInsurer(orgId, insurerId)) ? { ok: true } : fail("El consultorio no tenía esa obra social.", 404);

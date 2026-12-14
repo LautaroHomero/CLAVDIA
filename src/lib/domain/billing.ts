@@ -1,15 +1,15 @@
 import {
-  createPriceItem as insertPriceItem,
-  getPriceItem,
-  getPricingRoles,
+  createCatalogItem as insertCatalogItem,
+  getCatalogItem,
+  getCatalogRoles,
   listPriceHistory,
-  listPriceItems,
-  setPricingRoles,
-  updatePriceItem as persistPriceItem,
+  listCatalogItems,
+  setCatalogRoles,
+  updateCatalogItem as persistCatalogItem,
   type BillingSource,
   type BillingWho,
-  type PriceItem,
-  type PriceKind,
+  type CatalogItem,
+  type CatalogKind,
 } from "@/lib/db/billing-repo";
 import { getStockItem } from "@/lib/db/stock-repo";
 import { getProvider, listProviders } from "@/lib/db/repo";
@@ -17,7 +17,7 @@ import type { Actor, StaffRole } from "@/lib/domain/types";
 
 /**
  * Lista de precios del consultorio. Única implementación: la usan los endpoints
- * (`src/app/api/prices/**`) y las tools del agente; cada caller pasa el `actor` de la sesión.
+ * (`src/app/api/catalog/**`) y las tools del agente; cada caller pasa el `actor` de la sesión.
  * Los cobros (ingresos) viven en `charges.ts`.
  *
  * Quién puede qué:
@@ -29,9 +29,9 @@ import type { Actor, StaffRole } from "@/lib/domain/types";
 export type Result<T> = ({ ok: true } & T) | { ok: false; error: string; status: number };
 const fail = (error: string, status = 400): { ok: false; error: string; status: number } => ({ ok: false, error, status });
 
-export type { PriceItem, PriceKind };
+export type { CatalogItem, CatalogKind };
 
-const KINDS: PriceKind[] = ["consulta", "tratamiento", "producto"];
+const KINDS: CatalogKind[] = ["consulta", "tratamiento", "producto"];
 const cleanName = (s: unknown) => (typeof s === "string" ? s.trim().replace(/\s+/g, " ") : "");
 const amountOk = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 100_000_000;
 
@@ -47,16 +47,16 @@ function staffCtx(actor: Actor, source: BillingSource): Ctx | undefined {
 }
 
 /** El admin siempre puede; el resto, solo si su rol está habilitado por el admin. */
-export async function canEditPrices(actor: Actor): Promise<boolean> {
+export async function canEditCatalog(actor: Actor): Promise<boolean> {
   if (actor.role === "paciente" || !actor.activeOrg) return false;
   if (actor.activeOrg.canAdmin) return true;
-  return (await getPricingRoles(actor.activeOrg.id)).includes(actor.role as StaffRole);
+  return (await getCatalogRoles(actor.activeOrg.id)).includes(actor.role as StaffRole);
 }
 
 async function editCtx(actor: Actor, source: BillingSource): Promise<Result<{ ctx: Ctx }>> {
   const ctx = staffCtx(actor, source);
   if (!ctx) return fail("Solo el equipo del consultorio puede usar precios.", 403);
-  if (!(await canEditPrices(actor)))
+  if (!(await canEditCatalog(actor)))
     return fail("No tenés permiso para cambiar precios. Pedile a un administrador.", 403);
   return { ok: true, ctx };
 }
@@ -65,16 +65,16 @@ async function editCtx(actor: Actor, source: BillingSource): Promise<Result<{ ct
 // Catálogo de precios
 // ---------------------------------------------------------------------------
 
-export async function listPrices(
+export async function listCatalog(
   actor: Actor,
   opts: { includeInactive?: boolean } = {},
-): Promise<Result<{ items: PriceItem[]; canEdit: boolean; roles: StaffRole[]; providers: { id: string; name: string }[] }>> {
+): Promise<Result<{ items: CatalogItem[]; canEdit: boolean; roles: StaffRole[]; providers: { id: string; name: string }[] }>> {
   const ctx = staffCtx(actor, "manual");
   if (!ctx) return fail("Solo el equipo del consultorio puede ver los precios.", 403);
   const [items, canEdit, roles, provs] = await Promise.all([
-    listPriceItems(ctx.orgId, opts.includeInactive),
-    canEditPrices(actor),
-    getPricingRoles(ctx.orgId),
+    listCatalogItems(ctx.orgId, opts.includeInactive),
+    canEditCatalog(actor),
+    getCatalogRoles(ctx.orgId),
     listProviders(ctx.orgId),
   ]);
   // El médico ve el general y lo suyo, no los precios propios de colegas.
@@ -88,9 +88,9 @@ export async function listPrices(
   };
 }
 
-export async function createPrice(
+export async function createCatalogItem(
   actor: Actor,
-  v: { kind: PriceKind; name: string; amount: number; providerId?: string | null; stockItemId?: string | null },
+  v: { kind: CatalogKind; name: string; amount: number; providerId?: string | null; stockItemId?: string | null },
   source: BillingSource = "manual",
 ): Promise<Result<{ itemId: string }>> {
   const g = await editCtx(actor, source);
@@ -116,7 +116,7 @@ export async function createPrice(
     stockItemId = s.id;
   }
   try {
-    const itemId = await insertPriceItem(g.ctx.orgId, { kind: v.kind, name, amount: v.amount, providerId, stockItemId }, g.ctx.who);
+    const itemId = await insertCatalogItem(g.ctx.orgId, { kind: v.kind, name, amount: v.amount, providerId, stockItemId }, g.ctx.who);
     return { ok: true, itemId };
   } catch (err) {
     if ((err as { code?: string }).code === "23505")
@@ -125,7 +125,7 @@ export async function createPrice(
   }
 }
 
-export async function updatePrice(
+export async function updateCatalogItem(
   actor: Actor,
   id: string,
   v: {
@@ -140,7 +140,7 @@ export async function updatePrice(
 ): Promise<Result<{ item: string; oldAmount: number; amount: number }>> {
   const g = await editCtx(actor, source);
   if (!g.ok) return g;
-  const cur = await getPriceItem(g.ctx.orgId, id);
+  const cur = await getCatalogItem(g.ctx.orgId, id);
   if (!cur) return fail("Precio no encontrado.", 404);
   if (actor.role === "medico" && cur.providerId && cur.providerId !== actor.activeOrg?.providerId)
     return fail("Ese precio es de otro profesional.", 403);
@@ -161,7 +161,7 @@ export async function updatePrice(
     stockItemId = v.stockItemId;
   }
   try {
-    await persistPriceItem(
+    await persistCatalogItem(
       g.ctx.orgId,
       cur,
       {
@@ -184,23 +184,23 @@ export async function updatePrice(
 export async function priceHistory(actor: Actor, itemId: string) {
   const ctx = staffCtx(actor, "manual");
   if (!ctx) return fail("Solo el equipo del consultorio puede ver los precios.", 403);
-  if (!(await getPriceItem(ctx.orgId, itemId))) return fail("Precio no encontrado.", 404);
+  if (!(await getCatalogItem(ctx.orgId, itemId))) return fail("Precio no encontrado.", 404);
   return { ok: true as const, history: await listPriceHistory(ctx.orgId, itemId) };
 }
 
 /** Admin: qué roles, además del admin, pueden cambiar precios y anular ventas. */
-export async function updatePricingRoles(actor: Actor, roles: StaffRole[]): Promise<Result<{ roles: StaffRole[] }>> {
+export async function updateCatalogRoles(actor: Actor, roles: StaffRole[]): Promise<Result<{ roles: StaffRole[] }>> {
   if (actor.role === "paciente" || !actor.activeOrg) return fail("No autorizado.", 403);
   if (!actor.activeOrg.canAdmin) return fail("Solo un administrador puede configurar esto.", 403);
   if (!Array.isArray(roles) || !roles.every((r) => r === "medico" || r === "recepcion")) return fail("Roles inválidos.");
   const next = [...new Set(roles)];
-  await setPricingRoles(actor.activeOrg.id, next);
+  await setCatalogRoles(actor.activeOrg.id, next);
   return { ok: true, roles: next };
 }
 
 /** Busca ítems del catálogo por nombre (sin tildes ni mayúsculas), para que el agente no adivine. */
-export async function findPrices(actor: Actor, query: string): Promise<Result<{ matches: PriceItem[] }>> {
-  const r = await listPrices(actor);
+export async function findCatalog(actor: Actor, query: string): Promise<Result<{ matches: CatalogItem[] }>> {
+  const r = await listCatalog(actor);
   if (!r.ok) return r;
   const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   const q = norm(query.trim());

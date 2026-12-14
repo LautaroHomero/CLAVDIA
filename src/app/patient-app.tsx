@@ -40,7 +40,7 @@ function PatientDesktopNotice({ onStay }: { onStay: () => void }) {
           Klavdia es la app de tus turnos, pensada para el celular.
         </h1>
         <p className="text-[14.5px] leading-normal text-neutral-300">
-          Abrí esta dirección en tu teléfono, ingresá con tu DNI y tu PIN, y agregala a la pantalla de inicio para
+          Abrí esta dirección en tu teléfono, ingresá con tu DNI y tu contraseña, y agregala a la pantalla de inicio para
           tenerla como una app y recibir avisos de tu turno.
         </p>
         {origin && (

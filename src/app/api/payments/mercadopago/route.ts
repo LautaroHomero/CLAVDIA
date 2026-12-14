@@ -1,5 +1,5 @@
 import { disconnect } from "@/lib/domain/payments";
-import { actorOr401, respond } from "../../prices/_http";
+import { actorOr401, respond } from "../../catalog/_http";
 
 /** Solo admin: desconecta la cuenta de Mercado Pago del consultorio. */
 export async function DELETE(req: Request) {

@@ -28,7 +28,7 @@ mock.module("@/lib/db/repo", {
   },
 });
 mock.module("@/lib/db/billing-repo", {
-  namedExports: { catalogItemForReason: async () => null, getPriceItem: async () => undefined },
+  namedExports: { catalogItemForReason: async () => null, getCatalogItem: async () => undefined },
 });
 
 let access: typeof import("@/lib/domain/appointment-access");

@@ -1,4 +1,4 @@
-import { actorOr401, bodyOf, respond } from "@/app/api/prices/_http";
+import { actorOr401, bodyOf, respond } from "@/app/api/catalog/_http";
 import { removeOrgInsurer, saveOrgInsurer, type SaveOrgInsurerInput } from "@/lib/domain/insurance";
 
 /** `{ providerIds?, copay?, notes? }`: cambia con quién, el copago o la nota de una obra social. */

@@ -19,7 +19,7 @@ import {
   patientInOrg,
   userEmailTaken,
 } from "@/lib/db/repo";
-import type { Patient } from "@/lib/domain/types";
+import type { Patient, User } from "@/lib/domain/types";
 
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -42,6 +42,34 @@ export function dniLooksValid(dni: string): boolean {
 }
 
 export const DNI_INVALID_ERROR = "El DNI no parece válido. Revisá que tenga 7 u 8 dígitos.";
+
+/**
+ * Paciente con ficha (p. ej. importada desde otro sistema) que todavía no tiene cuenta: se la crea
+ * en el momento en que pide su contraseña con el DNI. Sin contraseña — la elige con el código de un solo uso que
+ * va SOLO al email o teléfono que el consultorio cargó en la ficha, nunca a uno que ponga quien pide.
+ *
+ * El email de la ficha puede estar compartido (una familia): `users.email` es único, así que en ese
+ * caso la cuenta nace sin email y entra por DNI; el código igual sale al email de la ficha.
+ * Sin ningún medio de contacto válido no se crea nada (no habría adónde mandar el código).
+ */
+export async function ensureLoginForDni(dni: string): Promise<User | undefined> {
+  if (!dniLooksValid(dni)) return undefined;
+  const patient = await getPatientByDni(dni);
+  if (!patient) return undefined;
+  const email = emailLooksValid(patient.email) ? patient.email.trim().toLowerCase() : "";
+  if (!email && !phoneLooksValid(patient.phone)) return undefined;
+  try {
+    return await ensurePatientLogin({
+      patientId: patient.id,
+      name: patient.fullName,
+      email: email && !(await userEmailTaken(email)) ? email : "",
+      dni: patient.dni,
+      phone: patient.phone,
+    });
+  } catch {
+    return undefined; // pedido simultáneo que ya la creó: el reintento la encuentra
+  }
+}
 
 export interface ResolveOrCreatePatientInput {
   dni: string;
@@ -101,7 +129,7 @@ export async function resolveOrCreatePatient(
     return { ok: false, status: 400, error: "Paciente nuevo: pedí nombre, fecha de nacimiento (AAAA-MM-DD) y cobertura." };
   }
   if (!emailLooksValid(email)) {
-    return { ok: false, status: 400, error: "Pedí un email válido: es lo que usa el paciente para recuperar su PIN." };
+    return { ok: false, status: 400, error: "Pedí un email válido: es lo que usa el paciente para recuperar su contraseña." };
   }
   if (!phoneLooksValid(phone)) {
     return { ok: false, status: 400, error: "Pedí un teléfono válido para el paciente." };

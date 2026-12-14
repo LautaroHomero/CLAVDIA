@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { BTN, BTN_DARK, PatientPicker, type PatientHit } from "./system-shared";
-import { ars, KIND_LABEL, parseArs, send, type PriceRow, type PricesResp } from "./precios-view";
+import { ars, KIND_LABEL, parseArs, send, type CatalogRow, type CatalogResp } from "./catalog-view";
 
 // Formulario de cobro: uno solo para cobrar un turno (con o sin seña previa), registrar una seña
 // y cobrar algo sin turno (una práctica en el momento, una crema). Quien cobra define el importe
@@ -61,7 +61,7 @@ export function ChargeDialog({
   onClose: () => void;
   onDone: (msg: string) => void;
 }) {
-  const [prices, setPrices] = useState<PricesResp | null>(null);
+  const [prices, setPrices] = useState<CatalogResp | null>(null);
   const [balance, setBalance] = useState<Balance | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [method, setMethod] = useState<Method | null>(null);
@@ -91,7 +91,7 @@ export function ChargeDialog({
     let alive = true;
     (async () => {
       const [p, b] = await Promise.all([
-        fetch("/api/prices", { cache: "no-store" }).then((r) => r.json() as Promise<PricesResp>),
+        fetch("/api/catalog", { cache: "no-store" }).then((r) => r.json() as Promise<CatalogResp>),
         appointmentId
           ? fetch(`/api/appointments/${appointmentId}/balance`, { cache: "no-store" }).then((r) => r.json() as Promise<Balance>)
           : Promise.resolve(null),
@@ -332,7 +332,7 @@ function LineRow({
   onRemove,
 }: {
   line: Line;
-  items: PriceRow[];
+  items: CatalogRow[];
   canRemove: boolean;
   error: string;
   onPick: (value: string) => void;
@@ -405,9 +405,15 @@ function LinkResult({ link, who, kind, onDone }: { link: { url: string; amount: 
   const text = `${kind === "seña" ? "Para confirmar tu turno, pagá la seña" : "Te dejamos el link para pagar"} de ${ars(link.amount)}: ${link.url}`;
   return (
     <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h3 className="font-display text-[18px] font-medium">Link listo</h3>
+        <p className="text-[13.5px] text-neutral-400">
+          {who ? `${who.split(" · ")[0]} lo puede pagar` : "Se puede pagar"} desde su celular, sin ingresar.
+        </p>
+      </div>
       <p className="text-[13.5px] text-neutral-300">
-        Link de pago por <span className="font-medium text-fg">{ars(link.amount)}</span>
-        {who ? ` para ${who.split(" · ")[0]}` : ""}. Cuando se pague, el cobro aparece solo en Caja.
+        Link de pago · <span className="font-medium text-fg">{ars(link.amount)}</span>
+        <span className="block text-[12.5px] text-neutral-500">Vence en 72 horas · Mercado Pago</span>
       </p>
       <input readOnly value={link.url} onFocus={(e) => e.currentTarget.select()} className={`${FIELD} w-full text-[12.5px]`} />
       <div className="flex flex-wrap gap-2">
@@ -421,13 +427,16 @@ function LinkResult({ link, who, kind, onDone }: { link: { url: string; amount: 
           {copied ? "Copiado" : "Copiar link"}
         </button>
         <a className={BTN} href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer">
-          Mandar por WhatsApp
+          Enviar por WhatsApp
         </a>
         <span className="flex-1" />
         <button className={BTN_DARK} onClick={onDone}>
           Listo
         </button>
       </div>
+      <p className="text-[12.5px] text-neutral-500">
+        {who ? `Cuando ${who.split(" · ")[0].split(" ")[0]} pague` : "Cuando se pague"}, el cobro se registra solo. Mientras tanto aparece en «Links pendientes».
+      </p>
     </div>
   );
 }

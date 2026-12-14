@@ -13,13 +13,14 @@ import {
   HouseIcon,
   MoneyIcon,
   TagIcon,
+  UploadSimpleIcon,
   UserIcon,
   UsersIcon,
   type Icon,
 } from "@phosphor-icons/react";
 import type { Actor, OrgRef } from "@/lib/domain/types";
 import { BIG, Field, useDismiss } from "./page-ui";
-import { send } from "./precios-view";
+import { send } from "./catalog-view";
 import { BTN, BTN_DARK } from "./system-shared";
 import { initials, SECTION_TITLE, ThemeToggle, Wordmark } from "./ui";
 
@@ -33,10 +34,11 @@ export type Section =
   | "pacientes"
   | "consulta"
   | "caja"
-  | "precios"
+  | "catalogo"
   | "stock"
   | "consultorio"
   | "equipo"
+  | "importar"
   | "perfil"
   | "mas";
 
@@ -54,18 +56,19 @@ const E: Record<string, Entry> = {
   pacientes: { id: "pacientes", label: "Pacientes", hint: "Fichas", icon: UsersIcon },
   consulta: { id: "consulta", label: "Consulta", hint: "Historia clínica", icon: FileTextIcon },
   caja: { id: "caja", label: "Caja", hint: "Cobros del día", icon: MoneyIcon },
-  precios: { id: "precios", label: "Precios", hint: "Consultas, prácticas y productos", icon: TagIcon },
+  catalogo: { id: "catalogo", label: "Prácticas y productos", hint: "Consultas, prácticas y productos", icon: TagIcon },
   stock: { id: "stock", label: "Stock", hint: "Insumos y vencimientos", icon: CubeIcon },
   consultorio: { id: "consultorio", label: "Datos y turnos online", hint: "Horarios, obras sociales, Mercado Pago", icon: FirstAidKitIcon },
   equipo: { id: "equipo", label: "Equipo", hint: "Personas y permisos", icon: UserIcon },
+  importar: { id: "importar", label: "Importar datos", hint: "Pacientes desde otro sistema", icon: UploadSimpleIcon },
 };
 
 export function navFor(actor: Actor, aiEnabled: boolean) {
   const isMedico = actor.role === "medico";
   const isAdmin = Boolean(actor.activeOrg?.canAdmin);
   const day = [E.hoy, ...(aiEnabled ? [E.chat] : []), E.agenda, E.pacientes, ...(isMedico ? [E.consulta] : [])];
-  const manage = [E.caja, E.precios, ...(isAdmin ? [E.stock] : [])];
-  const office = [E.consultorio, ...(isAdmin ? [E.equipo] : [])];
+  const manage = [E.caja, E.catalogo, ...(isAdmin ? [E.stock] : [])];
+  const office = [E.consultorio, ...(isAdmin ? [E.equipo, E.importar] : [])];
   // Celular: cuatro accesos y «Más» con el resto.
   const bar = [E.hoy, E.agenda, E.pacientes, isMedico ? E.consulta : aiEnabled ? E.chat : E.caja];
   return { day, manage, office, bar };
@@ -134,12 +137,12 @@ export function OrgSwitcher({ actor, city, onOpenData }: { actor: Actor; city: s
           </button>
         </div>
       )}
-      {creating && <NewOrgDialog medico={Boolean(active.providerId)} onClose={() => setCreating(false)} />}
+      {creating && <NewOrgDialog medico={Boolean(active.providerId)} current={active.name} onClose={() => setCreating(false)} />}
     </div>
   );
 }
 
-function NewOrgDialog({ medico, onClose }: { medico: boolean; onClose: () => void }) {
+function NewOrgDialog({ medico, current, onClose }: { medico: boolean; current: string; onClose: () => void }) {
   const [f, setF] = useState({ name: "", address: "", city: "", phone: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -170,7 +173,7 @@ function NewOrgDialog({ medico, onClose }: { medico: boolean; onClose: () => voi
       >
         <h3 className="font-display text-[20px] font-medium">Crear otro consultorio</h3>
         <p className="text-[12.5px] text-neutral-400">
-          Quedás como administrador/a{medico ? ", con tu propia agenda" : ""}. Se entra con tu mismo DNI y PIN.
+          Cambiás entre consultorios desde el menú de arriba a la izquierda. Quedás como administrador/a{medico ? ", con tu propia agenda" : ""} de este consultorio: tus pacientes y tu agenda de «{current}» no se mezclan.
         </p>
         <Field label="Nombre" value={f.name} onChange={set("name")} autoFocus required />
         <Field label="Dirección" value={f.address} onChange={set("address")} />
@@ -182,7 +185,7 @@ function NewOrgDialog({ medico, onClose }: { medico: boolean; onClose: () => voi
             Cancelar
           </button>
           <button type="submit" className={`${BTN_DARK} ${BIG}`} disabled={busy || !f.name.trim()}>
-            Crear
+            Crear consultorio
           </button>
         </div>
       </form>

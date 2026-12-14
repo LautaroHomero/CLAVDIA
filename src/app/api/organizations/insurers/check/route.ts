@@ -1,4 +1,4 @@
-import { actorOr401, respond } from "@/app/api/prices/_http";
+import { actorOr401, respond } from "@/app/api/catalog/_http";
 import { coverageForBooking } from "@/lib/domain/insurance";
 
 /** `?patientId=&providerId=`: al dar un turno, ¿este profesional atiende la cobertura del paciente? */

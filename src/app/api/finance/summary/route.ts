@@ -1,5 +1,5 @@
 import { financeOverview } from "@/lib/domain/charges";
-import { actorOr401, respond } from "../../prices/_http";
+import { actorOr401, respond } from "../../catalog/_http";
 
 /** Solo admin. Ingresos entre `from` y `to` (AAAA-MM-DD), agrupados `by=day|month`. */
 export async function GET(req: Request) {

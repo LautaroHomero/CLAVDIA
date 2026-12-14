@@ -110,7 +110,7 @@ mock.module("@/lib/db/repo", {
     patientInOrg: async () => true,
   },
 });
-mock.module("@/lib/domain/billing", { namedExports: { canEditPrices: async () => canEdit } });
+mock.module("@/lib/domain/billing", { namedExports: { canEditCatalog: async () => canEdit } });
 
 let m: typeof import("@/lib/domain/insurance");
 before(async () => {

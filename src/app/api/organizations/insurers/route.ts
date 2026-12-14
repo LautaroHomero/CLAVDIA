@@ -1,4 +1,4 @@
-import { actorOr401, bodyOf, respond } from "@/app/api/prices/_http";
+import { actorOr401, bodyOf, respond } from "@/app/api/catalog/_http";
 import { orgCoverage, saveOrgInsurer, type SaveOrgInsurerInput } from "@/lib/domain/insurance";
 
 /** Con qué obras sociales atiende el consultorio activo, y de cuáles vienen sus pacientes. */

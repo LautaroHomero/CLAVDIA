@@ -2,7 +2,7 @@ import { config } from "dotenv";
 import { randomUUID } from "node:crypto";
 
 // Guion de PRUEBA del recorrido completo (turno → recordatorio → pre-consulta → consulta → firma),
-// encima de `db:seed-demo`. Crea gente con nombre propio y PIN 1234 para probar cada caso nuevo:
+// encima de `db:seed-demo`. Crea gente con nombre propio y una contraseña de prueba para probar cada caso nuevo:
 //
 //   Ana Prueba     DNI 30000001  turno HOY con la Dra. Prueba, confirmado y con pre-consulta.
 //                                Alérgica a penicilina y AINEs, toma acenocumarol → dictá
@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 //   Elena Nueva    DNI 30000005  sin turnos: para reservar o anotarse en la lista.
 //   Dra. Prueba Klavdia  medico.prueba@demo.clavdia.test      (Clínica médica)
 //   Recepción Prueba     recepcion.prueba@demo.clavdia.test
-// Todos con PIN 1234. Se borra junto con la demo: `npm run db:seed-demo -- --clean`.
+// Todos con la contraseña de prueba (DEMO_PASSWORD, o la de abajo). Se borra junto con la demo: `npm run db:seed-demo -- --clean`.
 config({ path: ".env" });
 config({ path: ".env.local", override: true });
 
@@ -25,10 +25,10 @@ if (process.env.NODE_ENV === "production" || /prod/i.test(url)) throw new Error(
 const { getSql } = await import("../src/lib/db/connection");
 const repo = await import("../src/lib/db/repo");
 const journey = await import("../src/lib/db/journey-repo");
-const { hashPin } = await import("../src/lib/auth/pin");
+const { hashPassword } = await import("../src/lib/auth/password");
 const sql = getSql();
 const DEMO = "@demo.clavdia.test";
-const PIN = "1234";
+const PASSWORD = process.env.DEMO_PASSWORD ?? "clavdia flujo de prueba 2026";
 
 if ((await sql`SELECT 1 FROM users WHERE email = ${"medico.prueba" + DEMO}`).length) {
   console.log("El guion ya está cargado. Para empezar de cero: npm run db:seed-demo -- --clean, después db:seed-demo y db:seed-flujo.");
@@ -57,7 +57,7 @@ const daysAgo = (n: number, h = 10) => {
 };
 
 // ─────────────────────────────── equipo ───────────────────────────────
-const pin = hashPin(PIN);
+const passwordHash = await hashPassword(PASSWORD);
 const { provider: dra } = await repo.createProfessional({
   organizationId: A.id,
   name: "Dra. Prueba Klavdia",
@@ -66,10 +66,9 @@ const { provider: dra } = await repo.createProfessional({
   email: "medico.prueba" + DEMO,
   dni: "29999001",
   phone: "+5491150000001",
-  pinHash: pin.hash,
-  pinSalt: pin.salt,
+  passwordHash,
 });
-const recep = await repo.createUser({ name: "Recepción Prueba", email: "recepcion.prueba" + DEMO, role: "recepcion", pinHash: pin.hash, pinSalt: pin.salt, dni: "29999002" });
+const recep = await repo.createUser({ name: "Recepción Prueba", email: "recepcion.prueba" + DEMO, role: "recepcion", passwordHash, dni: "29999002" });
 await repo.addMembership({ userId: recep.id, organizationId: A.id, role: "recepcion" });
 
 // Otro profesional en el segundo consultorio, para la historia compartida.
@@ -86,7 +85,7 @@ async function patient(fullName: string, dni: string, f: { allergies?: string[];
   await repo.updatePatient(p.id, { allergies: f.allergies ?? [], activeConditions: f.conditions ?? [] });
   for (const [name, dose] of f.meds ?? []) await repo.addMedication({ patientId: p.id, name, dose, chronic: true });
   const u = await repo.ensurePatientLogin({ patientId: p.id, name: fullName, email: p.email, dni: p.dni, phone: p.phone });
-  await repo.updateUserPin(u.id, pin);
+  await repo.updateUserPassword(u.id, passwordHash);
   for (const o of f.orgs) await repo.joinPatientOrg(p.id, o);
   return p;
 }
@@ -199,5 +198,5 @@ await sql`
 console.log(`Guion cargado en ${A.name}${B ? ` (historia compartida desde ${B.name})` : ""}.`);
 console.log(`  Turno de Ana hoy: ${iso(minutesFromNow(20)).slice(11, 16)} · Bruno: ${iso(minutesFromNow(50)).slice(11, 16)}`);
 console.log(`  Carla en lista de espera: ${carlaAppt ? "sí" : "NO (sin horarios libres en ~12 días)"} · Diego mañana: ${diegoSlot ? "sí" : "NO (sin horarios)"}`);
-console.log(`  Todos con PIN ${PIN}. Médica: medico.prueba${DEMO} · Recepción: recepcion.prueba${DEMO} · Pacientes: DNI 30000001 a 30000005`);
+console.log(`  Todos con la contraseña «${PASSWORD}». Médica: medico.prueba${DEMO} · Recepción: recepcion.prueba${DEMO} · Pacientes: DNI 30000001 a 30000005`);
 process.exit(0);

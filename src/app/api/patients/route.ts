@@ -16,7 +16,7 @@ import {
   phoneLooksValid,
   resolveOrCreatePatient,
 } from "@/lib/domain/patients";
-import { hashPin } from "@/lib/auth/pin";
+import { checkPassword, hashPassword } from "@/lib/auth/password";
 import { actorFromRequest, hydrateActor } from "@/lib/auth/actor";
 import { sessionSetCookie, signSession } from "@/lib/auth/session";
 import type { Actor } from "@/lib/domain/types";
@@ -40,7 +40,7 @@ export async function POST(req: Request) {
     coverage?: string;
     phone?: string;
     email?: string;
-    pin?: string;
+    password?: string;
     organizationId?: string;
   };
 
@@ -50,15 +50,15 @@ export async function POST(req: Request) {
   const coverage = body.coverage?.trim();
   const email = body.email?.trim().toLowerCase();
   const phone = body.phone?.trim();
-  const pin = body.pin?.trim();
+  const password = body.password;
   const org = body.organizationId ? await getOrganization(body.organizationId) : undefined;
 
   if (
     !fullName || !dni || !dateOfBirth || !coverage || !email || !phone ||
-    !pin || !/^\d{4}$/.test(pin) || !org
+    !password || !org
   ) {
     return Response.json(
-      { ok: false, error: "Completá tus datos, email, teléfono, elegí un consultorio y un PIN de 4 dígitos." },
+      { ok: false, error: "Completá tus datos, email, teléfono, elegí un consultorio y una contraseña." },
       { status: 400 },
     );
   }
@@ -71,6 +71,8 @@ export async function POST(req: Request) {
   if (!phoneLooksValid(phone)) {
     return Response.json({ ok: false, error: "El teléfono no parece válido." }, { status: 400 });
   }
+  const policy = checkPassword(password, { dni, email, name: fullName, phone });
+  if (!policy.ok) return Response.json({ ok: false, error: policy.error }, { status: 400 });
   if (await userEmailTaken(email)) {
     return Response.json(
       { ok: false, error: "Ya hay una cuenta con ese email. Probá iniciar sesión." },
@@ -86,7 +88,7 @@ export async function POST(req: Request) {
     // a fresh login to a stranger's clinical record using just their DNI.
     if (await getUserByPatientId(patient.id)) {
       return Response.json(
-        { ok: false, error: "Ya existe una cuenta para ese DNI. Iniciá sesión o recuperá tu PIN." },
+        { ok: false, error: "Ya existe una cuenta para ese DNI. Iniciá sesión o recuperá tu contraseña." },
         { status: 409 },
       );
     }
@@ -123,8 +125,15 @@ export async function POST(req: Request) {
   }
   await joinPatientOrg(patient.id, org.id);
 
-  const { hash, salt } = hashPin(pin);
-  const user = await createUser({ name: fullName, email, role: "paciente", pinHash: hash, pinSalt: salt, patientId: patient.id });
+  const user = await createUser({
+    name: fullName,
+    email,
+    role: "paciente",
+    passwordHash: await hashPassword(password),
+    dni: patient.dni,
+    phone,
+    patientId: patient.id,
+  });
 
   const claims = { userId: user.id, role: "paciente" as const, patientId: patient.id };
   return Response.json(
@@ -177,6 +186,6 @@ async function staffCreateOrJoin(req: Request, actor: Actor) {
       ? alreadyInOrg
         ? `${patient.fullName} (DNI ${patient.dni}) ya era paciente de ${orgName}.`
         : `${patient.fullName} (DNI ${patient.dni}) ya estaba en el sistema; lo/la sumamos a ${orgName}.`
-      : `Ficha creada en ${orgName}. Puede entrar con su DNI o email y "Olvidé mi PIN" para elegir su PIN.`,
+      : `Ficha creada en ${orgName}. Puede entrar con su DNI o email y "Olvidé mi contraseña" para elegir su contraseña.`,
   });
 }

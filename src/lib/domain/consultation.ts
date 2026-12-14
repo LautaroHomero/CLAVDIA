@@ -683,6 +683,7 @@ export async function signConsultation(
           decidedBy: actor.name,
           note: p.instructions,
           consultationId: c.id,
+          providerId: c.providerId,
         });
         done.push(`Receta ${req.id} emitida · ${p.medication}`);
         if (p.alerts?.length && acknowledged.includes(p.id)) {
@@ -714,7 +715,7 @@ export async function signConsultation(
           await linkAppointmentToConsultation(r.appointment.id, c.id);
         } else failed.push(`Turno de control: ${r.error}`);
       } else if (p.kind === "msg") {
-        await recordPatientMessage(c.organizationId, c.patientId, p.body);
+        await recordPatientMessage(c.organizationId, c.patientId, p.body, c.providerId);
         if (patient?.email) {
           const org = await getOrganization(c.organizationId);
           await getNotifier().send({
