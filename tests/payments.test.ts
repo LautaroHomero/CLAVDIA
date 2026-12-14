@@ -47,7 +47,7 @@ mock.module("@/lib/domain/charges", {
     },
   },
 });
-mock.module("@/lib/db/billing-repo", { namedExports: stubs(["getPriceItem", "catalogItemForReason"]) });
+mock.module("@/lib/db/billing-repo", { namedExports: stubs(["getCatalogItem", "catalogItemForReason"]) });
 mock.module("@/lib/db/repo", { namedExports: { ...stubs(["cancelAppointmentById"]), getAppointment: async () => undefined } });
 mock.module("@/lib/domain/appointment-notifications", { namedExports: stubs(["notifyAppointmentBooked"]) });
 

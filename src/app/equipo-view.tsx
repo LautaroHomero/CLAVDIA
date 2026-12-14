@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { SPECIALTIES } from "@/lib/domain/specialties";
 import { BIG, MoreMenu, Page, Row } from "./page-ui";
-import { send } from "./precios-view";
+import { send } from "./catalog-view";
 import { ProviderScheduleCard } from "./schedule-editor";
 import { BTN, BTN_DARK, CARD, FIELD } from "./system-shared";
 import { initials, Pill } from "./ui";
@@ -325,7 +325,7 @@ function OnboardingChecklist({ providers }: { providers: number }) {
     { label: "Agregá tus profesionales (o pedíselo al chat)", done: providers > 0 },
     { label: "Revisá dirección y horarios en Datos y turnos online", done: false },
     { label: "Cargá pacientes desde Pacientes o el chat", done: false },
-    { label: "Cada profesional carga sus precios y su política de cambios de turno", done: false },
+    { label: "Cada profesional carga sus prácticas y precios y su política de cambios de turno", done: false },
   ];
   const doneCount = items.filter((i) => i.done).length;
   return (

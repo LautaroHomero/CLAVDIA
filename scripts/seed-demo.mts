@@ -77,7 +77,7 @@ if (process.argv.includes("--clean")) {
       ["appointment_change_requests", "provider_id", docs], ["waitlist", "provider_id", docs],
       ["referrals", "from_provider_id", docs], ["consultations", "provider_id", docs],
       ["lab_orders", "provider_id", docs], ["sales", "provider_id", docs], ["provider_prices", "provider_id", docs],
-      ["provider_settings", "provider_id", docs], ["price_list_items", "provider_id", docs],
+      ["provider_settings", "provider_id", docs], ["catalog_items", "provider_id", docs],
     ]);
     await sql`DELETE FROM appointments WHERE provider_id IN ${sql(docs)}`;
     await sql`DELETE FROM slots WHERE provider_id IN ${sql(docs)}`;

@@ -14,7 +14,7 @@ import type {
   Patient,
   PatientMessage,
   PrescriptionRequest,
-  PriceItem,
+  CatalogItem,
   Provider,
   PatientBooking,
   ProviderSettings,
@@ -1679,7 +1679,7 @@ export async function refundInvoice(id: string): Promise<Invoice> {
 // Pricing
 // ---------------------------------------------------------------------------
 
-export async function listProviderPrices(providerId: string): Promise<PriceItem[]> {
+export async function listProviderCatalog(providerId: string): Promise<CatalogItem[]> {
   const rows = (await getSql()`
     SELECT id, label, amount FROM provider_prices WHERE provider_id = ${providerId} ORDER BY label`) as unknown as Row[];
   return rows.map((r) => ({ id: r.id as string, label: r.label as string, amount: Number(r.amount) }));
@@ -1692,12 +1692,12 @@ export async function setProviderFee(providerId: string, amount: number): Promis
   if (p) await upsertProviderCatalogPrice(p.organization_id as string, providerId, "consulta", "Consulta", Math.round(amount));
 }
 
-export async function addProviderPrice(
+export async function addProviderCatalogItem(
   orgId: string,
   providerId: string,
   label: string,
   amount: number,
-): Promise<PriceItem> {
+): Promise<CatalogItem> {
   const id = uid("price");
   await getSql()`
     INSERT INTO provider_prices (id, organization_id, provider_id, label, amount)
@@ -1710,7 +1710,7 @@ export async function priceForReason(providerId: string, reason: string): Promis
   const fromCatalog = await catalogPriceForReason(providerId, reason);
   if (fromCatalog !== null) return fromCatalog;
   const r = reason.trim().toLowerCase();
-  const prices = await listProviderPrices(providerId);
+  const prices = await listProviderCatalog(providerId);
   const match = prices.find(
     (p) => r.includes(p.label.toLowerCase()) || p.label.toLowerCase().includes(r),
   );

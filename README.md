@@ -366,7 +366,7 @@ Cada **organización** (consultorio) es un inquilino aislado. El modelo:
 Cómo lo ve cada rol:
 
 - **Staff** trabaja dentro de **un** consultorio activo (`actor.activeOrg`). Las
-  altas, la agenda, los precios y el reporte quedan ahí. `registerProfessional`
+  altas, la agenda, las prácticas y precios y el reporte quedan ahí. `registerProfessional`
   (chat) y `POST /api/professionals` (vista Sistema) dedup por **DNI**: si la
   persona ya está en el sistema, se la suma a esta organización sin re-tipear
   datos (el profesional con `providers` + agenda propias acá).
@@ -443,13 +443,13 @@ turno y avanza a medida que se atiende. Cada turno guarda `actual_start` /
 | `sendPatientMessage` | profesional, recepción | Mensaje al paciente. Recordatorios → directo. | Si incluye resultados / datos clínicos → sí. |
 | `refundInvoice` | profesional, recepción | Marca una factura como reembolsada. | Recepción: ≥ $50.000 o motivo poco claro → sí. Profesional: directo. |
 
-### 5.6 Precios y cierre de caja
+### 5.6 Prácticas, productos y cierre de caja
 
 | Tool | Roles | Qué hace |
 | --- | --- | --- |
-| `listPrices` | profesional, recepción | Precios de un profesional: consulta estándar + prácticas con nombre. El profesional ve el suyo; recepción indica de quién. |
+| `listCatalog` | profesional, recepción | Catálogo de un profesional: consulta estándar + prácticas con nombre. El profesional ve el suyo; recepción indica de quién. |
 | `setConsultationFee` | profesional, recepción | Fija el precio de la consulta estándar. El profesional sobre sí mismo; recepción sobre cualquiera. |
-| `addPriceItem` | profesional, recepción | Agrega una práctica con su precio (ej. "Crioterapia" $30.000). |
+| `addCatalogItem` | profesional, recepción | Agrega una práctica con su precio (ej. "Crioterapia" $30.000). |
 | `getDailyReport` | profesional, recepción | Resumen del día: atendidos / cancelados / pendientes / **recaudado**, con detalle. El profesional ve el suyo; recepción todo el consultorio (o filtra por uno). |
 | `closeDay` | **solo recepción** | Cierre del día: calcula y **guarda** el resumen del consultorio y el de cada profesional (`daily_reports`). Simula lo que en producción dispararía un workflow durable al terminar el último turno. |
 

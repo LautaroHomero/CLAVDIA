@@ -1,5 +1,5 @@
 import { voidCharge } from "@/lib/domain/charges";
-import { actorOr401, bodyOf, respond } from "../../../prices/_http";
+import { actorOr401, bodyOf, respond } from "../../../catalog/_http";
 
 /** Anula un cobro (y devuelve el stock que había descontado): `{ reason }`. */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {

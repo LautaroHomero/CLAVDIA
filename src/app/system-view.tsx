@@ -82,7 +82,7 @@ export function SystemView({
   onReserve,
   patientId,
   onNewConsulta,
-  onOpenPrecios,
+  onOpenCatalog,
   onImport,
   onGoPatients,
   onLogout,
@@ -94,7 +94,7 @@ export function SystemView({
   patientId?: string | null;
   /** Paciente: abre el flujo de reserva (pestaña Turnos) en lugar del formulario de turno. */
   onReserve?: () => void;
-  onOpenPrecios?: () => void;
+  onOpenCatalog?: () => void;
   /** Administración: abre «Importar datos». */
   onImport?: () => void;
   /** Vuelve a Pacientes (desde Importar datos). */
@@ -236,7 +236,7 @@ export function SystemView({
           changeRequests={data.changeRequests}
           flash={flash}
           onDone={done}
-          onOpenPrecios={onOpenPrecios ?? (() => {})}
+          onOpenCatalog={onOpenCatalog ?? (() => {})}
         />
       );
     }
