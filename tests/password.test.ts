@@ -43,7 +43,7 @@ const reason = (p: string, c = ctx) => {
 };
 
 test("política: largo mínimo, y una frase larga alcanza sin mayúsculas ni símbolos", () => {
-  assert.match(reason("corta123"), /al menos 12/);
+  assert.match(reason("corta12"), /al menos 8/);
   assert.equal(reason("caballo violeta cocina nube"), "ok");
   assert.equal(reason("x".repeat(129)), "La contraseña no puede pasar de 128 caracteres.");
   assert.match(reason(" caballo violeta cocina "), /espacios/);

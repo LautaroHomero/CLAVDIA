@@ -116,7 +116,9 @@ test("códigos de recuperación: formato, sin repetidos, se comparan sin guiones
   assert.ok(!mfa.looksLikeRecoveryCode("123456"));
 });
 
-test("el equipo lo necesita; los pacientes no; MFA_REQUIRED=off lo apaga", () => {
+test("es opcional por defecto; MFA_REQUIRED=on lo exige al equipo y no a los pacientes; off lo apaga", () => {
+  assert.ok(!mfa.mfaRequiredFor("medico") && !mfa.mfaRequiredFor("recepcion"), "sin la variable, opcional");
+  process.env.MFA_REQUIRED = "on";
   assert.ok(mfa.mfaRequiredFor("medico") && mfa.mfaRequiredFor("recepcion"));
   assert.ok(!mfa.mfaRequiredFor("paciente"));
   process.env.MFA_REQUIRED = "off";
@@ -172,6 +174,10 @@ test("login: un código de recuperación entra una sola vez", async () => {
 test("login: equipo sin segundo factor → sesión que no abre nada hasta activarlo (web), y no hay token en el móvil", async () => {
   totp = { secret: null, enabled: false, lastStep: null };
   user.mfaEnabled = false;
+  const optional = await post({});
+  assert.equal(optional.body.mfaSetupRequired, undefined, "sin MFA_REQUIRED entra normal");
+  assert.equal(optional.status, 200);
+  process.env.MFA_REQUIRED = "on";
   const web = await post({});
   assert.equal(web.body.mfaSetupRequired, true);
   assert.ok(web.cookie?.includes("clinic_session="));
@@ -190,6 +196,8 @@ test("login: equipo sin segundo factor → sesión que no abre nada hasta activa
 test("una cookie vieja de alguien del equipo sin segundo factor deja de valer; con él, vale", async () => {
   const claims = { userId: "u1", role: "recepcion" as const, activeOrgId: "org_1", iat: Date.now() };
   user.mfaEnabled = false;
+  assert.ok(await actorMod.hydrateActor(claims), "opcional: sin MFA_REQUIRED la cookie vale");
+  process.env.MFA_REQUIRED = "on";
   assert.equal(await actorMod.hydrateActor(claims), null);
   user.mfaEnabled = true;
   assert.ok(await actorMod.hydrateActor(claims));
